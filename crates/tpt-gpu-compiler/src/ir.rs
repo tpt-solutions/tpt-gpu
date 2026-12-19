@@ -173,26 +173,385 @@ impl fmt::Display for OpKind {
     }
 }
 
-/// Parse a minimal TPTIR-style assembly into a Region.
+/// Parse TPTIR text into a [`Region`].
+///
+/// Accepts the dialect written by [`emit_tptir`] (and printed by
+/// `Region`'s `Display`), namely:
+///
+/// ```text
+/// module {
+///   func.func @name(%0: memref<*xf32>, %3: i32) attributes {tptir.kernel} {
+///     ^entry:
+///       %10 = tptir.mulf(%0, %1) : (f32, f32) -> f32
+///       tptir.return %10
+///   }
+/// }
+/// ```
+///
+/// The `module`/`func.func` wrapper is optional, and `#`/`;`/`//` lines are
+/// comments. Every other line must be a recognised construct: an unknown
+/// operation, a branch successor, or an unparseable type is an error that
+/// names the line. Nothing is dropped silently.
 pub fn parse_assembly(source: &str) -> Result<Region, String> {
     let mut region = Region::new();
-    let mut block = Block::new("entry");
-    for line in source.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+    let mut current: Option<Block> = None;
+    // Arguments declared on `func.func` attach to the first block.
+    let mut pending_args: Vec<Value> = Vec::new();
+    let mut names = SsaNames::new();
+
+    for (idx, raw) in source.lines().enumerate() {
+        let lineno = idx + 1;
+        let line = raw.trim();
+        if line.is_empty()
+            || line.starts_with('#')
+            || line.starts_with(';')
+            || line.starts_with("//")
+            || line == "module {"
+            || line == "}"
+        {
             continue;
         }
-        if line.starts_with('^') && !block.operations.is_empty() {
-            region.blocks.push(std::mem::replace(
-                &mut block,
-                Block::new(line.strip_prefix('^').unwrap()),
-            ));
+        let err = |msg: String| format!("line {lineno}: {msg}");
+
+        if let Some(rest) = line.strip_prefix("func.func @") {
+            if !region.blocks.is_empty() || current.is_some() {
+                return Err(err("nested or repeated func.func is not supported".into()));
+            }
+            pending_args = parse_func_args(rest, &mut names).map_err(err)?;
+            continue;
         }
+        if line.starts_with('^') {
+            let label = line
+                .strip_suffix(':')
+                .and_then(|l| l.strip_prefix('^'))
+                .ok_or_else(|| err(format!("malformed block label '{line}'")))?;
+            if let Some(b) = current.take() {
+                region.blocks.push(b);
+            }
+            let mut b = Block::new(label);
+            if region.blocks.is_empty() {
+                b.arguments = std::mem::take(&mut pending_args);
+            }
+            current = Some(b);
+            continue;
+        }
+        let op = parse_operation(line, &mut names).map_err(err)?;
+        let block = current.get_or_insert_with(|| {
+            let mut b = Block::new("entry");
+            b.arguments = std::mem::take(&mut pending_args);
+            b
+        });
+        block.operations.push(op);
     }
-    if !block.operations.is_empty() || region.blocks.is_empty() {
-        region.blocks.push(block);
+    if let Some(b) = current.take() {
+        region.blocks.push(b);
+    }
+    if region.blocks.is_empty() {
+        return Err("no blocks or operations found".into());
     }
     Ok(region)
+}
+
+/// Parse the part of a `func.func @` line after the `@`:
+/// `name(%0: memref<*xf32>, %3: i32) attributes {...} {`.
+fn parse_func_args(rest: &str, names: &mut SsaNames) -> Result<Vec<Value>, String> {
+    let open = rest
+        .find('(')
+        .ok_or_else(|| "func.func is missing '('".to_string())?;
+    if !rest.trim_end().ends_with('{') {
+        return Err("func.func must end its header with '{'".into());
+    }
+    let close = find_matching(rest, open, '(', ')')
+        .ok_or_else(|| "func.func argument list is not closed".to_string())?;
+    let args = &rest[open + 1..close];
+    if args.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    split_top_level(args)
+        .iter()
+        .map(|a| {
+            let (id, ty) = a
+                .trim()
+                .split_once(':')
+                .ok_or_else(|| format!("argument '{a}' is missing a type"))?;
+            Ok(Value::new(names.id(id)?, parse_type(ty)?))
+        })
+        .collect()
+}
+
+/// Parse one operation line:
+/// `[%N = ]tptir.name[(%a, %b)] [: signature]` (`tptir.br` may take bare
+/// operands; `tptir.constant VALUE : TYPE` takes a literal).
+fn parse_operation(line: &str, names: &mut SsaNames) -> Result<Operation, String> {
+    let (result_id, body) = match line.strip_prefix('%') {
+        Some(_) => {
+            let (lhs, rhs) = line
+                .split_once(" = ")
+                .ok_or_else(|| format!("expected '%N = ...' in '{line}'"))?;
+            (Some(names.id(lhs.trim())?), rhs.trim())
+        }
+        None => (None, line),
+    };
+    let body = body
+        .strip_prefix("tptir.")
+        .ok_or_else(|| format!("unrecognised line '{line}' (expected a tptir operation)"))?;
+    let name_end = body
+        .find(|c: char| c == '(' || c.is_whitespace())
+        .unwrap_or(body.len());
+    let name = &body[..name_end];
+    let mut rest = body[name_end..].trim();
+
+    if name == "constant" {
+        let (value, ty) = rest
+            .split_once(':')
+            .ok_or_else(|| format!("tptir.constant needs ': TYPE' in '{line}'"))?;
+        let mut op = Operation::new(OpKind::Constant(value.trim().to_string()));
+        op.result_type = Some(parse_type(ty)?);
+        op.result_id = result_id;
+        return Ok(op);
+    }
+
+    let kind = match name {
+        "addi" => OpKind::Addi,
+        "subi" => OpKind::Subi,
+        "muli" => OpKind::Muli,
+        "addf" => OpKind::Addf,
+        "subf" => OpKind::Subf,
+        "mulf" => OpKind::Mulf,
+        "andi" => OpKind::And,
+        "ori" => OpKind::Or,
+        "xori" => OpKind::Xor,
+        "cmpeq" => OpKind::CmpEq,
+        "cmplt" => OpKind::CmpLt,
+        "load" => OpKind::Load,
+        "store" => OpKind::Store,
+        "br" => OpKind::Branch,
+        "return" => OpKind::Return,
+        "gemm" => OpKind::Gemm,
+        "quantize" => OpKind::Quantize,
+        "dequantize" => OpKind::Dequantize,
+        "quant_gemm" => OpKind::QuantGemm,
+        "quant_attention" => OpKind::QuantAttention,
+        other => {
+            return Err(format!(
+                "unsupported operation 'tptir.{other}' (not in the TPTIR compiler's op set)"
+            ))
+        }
+    };
+
+    if kind_is_branch_successor(&kind, rest) {
+        return Err("branch successors ('^label') are not supported yet".into());
+    }
+
+    let mut op = Operation::new(kind);
+    if rest.starts_with('(') {
+        let close = find_matching(rest, 0, '(', ')')
+            .ok_or_else(|| format!("unclosed operand list in '{line}'"))?;
+        op.operands = parse_operands(&rest[1..close], names)?;
+        rest = rest[close + 1..].trim();
+    } else if matches!(op.kind, OpKind::Branch | OpKind::Return)
+        && !rest.is_empty()
+        && !rest.starts_with(':')
+    {
+        let end = rest.find(':').unwrap_or(rest.len());
+        op.operands = parse_operands(rest[..end].trim(), names)?;
+        rest = rest[end..].trim();
+    }
+
+    if let Some(sig) = rest.strip_prefix(':') {
+        let sig = sig.trim();
+        let result = match sig.rfind("->") {
+            Some(pos) => sig[pos + 2..].trim(),
+            None => sig,
+        };
+        if result.is_empty() {
+            return Err(format!("missing result type in '{line}'"));
+        }
+        if result != "()" {
+            op.result_type = Some(parse_type(result)?);
+        }
+    } else if !rest.is_empty() {
+        return Err(format!("unexpected text '{rest}' in '{line}'"));
+    }
+    op.result_id = result_id;
+    Ok(op)
+}
+
+fn kind_is_branch_successor(kind: &OpKind, rest: &str) -> bool {
+    matches!(kind, OpKind::Branch) && rest.trim_start().starts_with('^')
+}
+
+fn parse_operands(list: &str, names: &mut SsaNames) -> Result<Vec<Value>, String> {
+    if list.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    list.split(',')
+        .map(|s| {
+            let id = names.id(s.trim())?;
+            Ok(Value::new(id, Type::primitive("none")))
+        })
+        .collect()
+}
+
+/// First id handed out to named SSA values (`%in`). Numeric names (`%10`)
+/// keep their own value, so the two ranges cannot collide in practice.
+const NAMED_SSA_BASE: u64 = 1 << 32;
+
+/// Symbol table for SSA names. `%N` maps to `N`; `%name` gets a fresh id the
+/// first time it is seen, so every use of one name resolves to one value.
+struct SsaNames {
+    named: std::collections::HashMap<String, u64>,
+    next: u64,
+}
+
+impl SsaNames {
+    fn new() -> Self {
+        SsaNames {
+            named: std::collections::HashMap::new(),
+            next: NAMED_SSA_BASE,
+        }
+    }
+
+    fn id(&mut self, s: &str) -> Result<u64, String> {
+        let name = s
+            .trim()
+            .strip_prefix('%')
+            .ok_or_else(|| format!("expected an SSA value like '%0' or '%in', found '{s}'"))?;
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+        {
+            return Err(format!("invalid SSA value name '{}'", s.trim()));
+        }
+        if let Ok(n) = name.parse::<u64>() {
+            return Ok(n);
+        }
+        if let Some(id) = self.named.get(name) {
+            return Ok(*id);
+        }
+        let id = self.next;
+        self.next += 1;
+        self.named.insert(name.to_string(), id);
+        Ok(id)
+    }
+}
+
+/// Parse a TPTIR type: a primitive, `memref<...>`, `tensor<...>`, or
+/// `vector<NxT>`.
+pub fn parse_type(s: &str) -> Result<Type, String> {
+    let s = s.trim();
+    match s {
+        "i1" | "i8" | "i16" | "i32" | "i64" | "f16" | "bf16" | "f32" | "f64" | "index" => {
+            return Ok(Type::primitive(s))
+        }
+        "none" => {
+            return Ok(Type {
+                kind: TypeKind::None,
+            })
+        }
+        _ => {}
+    }
+    if let Some(inner) = s.strip_prefix("vector<").and_then(|r| r.strip_suffix('>')) {
+        let (lanes, elem) = inner
+            .split_once('x')
+            .ok_or_else(|| format!("malformed vector type '{s}'"))?;
+        let lanes: u32 = lanes
+            .trim()
+            .parse()
+            .map_err(|_| format!("malformed vector lane count in '{s}'"))?;
+        return Ok(Type::vector(lanes, parse_type(elem)?));
+    }
+    for (prefix, is_memref) in [("memref<", true), ("tensor<", false)] {
+        if let Some(inner) = s.strip_prefix(prefix).and_then(|r| r.strip_suffix('>')) {
+            let (dims_and_elem, space) = match inner.rsplit_once(',') {
+                Some((head, sp)) => (head.trim(), parse_address_space(sp.trim())?),
+                None => (inner.trim(), AddressSpace::Global),
+            };
+            let (dims, elem) = parse_dims_and_elem(dims_and_elem)
+                .ok_or_else(|| format!("malformed shape in type '{s}'"))?;
+            let elem = parse_type(elem)?;
+            return Ok(if is_memref {
+                Type::memref(dims, elem, space)
+            } else {
+                Type::tensor(dims, elem, space)
+            });
+        }
+    }
+    Err(format!("unknown type '{s}'"))
+}
+
+/// Split `*x16x32xf32` into dims `[-1, 16, 32]` and element `f32`. Element
+/// names may contain 'x' (`index`), so only leading digit or `*` segments are
+/// consumed as dimensions.
+fn parse_dims_and_elem(s: &str) -> Option<(Vec<i64>, &str)> {
+    let mut dims = Vec::new();
+    let mut rest = s;
+    loop {
+        if let Some(r) = rest.strip_prefix("*x") {
+            dims.push(-1);
+            rest = r;
+            continue;
+        }
+        let n = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if n > 0 && rest[n..].starts_with('x') {
+            dims.push(rest[..n].parse().ok()?);
+            rest = &rest[n + 1..];
+            continue;
+        }
+        break;
+    }
+    if rest.is_empty() {
+        None
+    } else {
+        Some((dims, rest))
+    }
+}
+
+fn parse_address_space(s: &str) -> Result<AddressSpace, String> {
+    match s {
+        "global" => Ok(AddressSpace::Global),
+        "shared" => Ok(AddressSpace::Shared),
+        "local" => Ok(AddressSpace::Local),
+        "constant" => Ok(AddressSpace::Constant),
+        "generic" => Ok(AddressSpace::Generic),
+        other => Err(format!("unknown address space '{other}'")),
+    }
+}
+
+/// Index of the delimiter closing the one at `open`, respecting nesting.
+fn find_matching(s: &str, open: usize, lo: char, hi: char) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in s.char_indices().skip_while(|(i, _)| *i < open) {
+        if c == lo {
+            depth += 1;
+        } else if c == hi {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+    }
+    None
+}
+
+/// Split on commas that are not inside `<...>` or `(...)`.
+fn split_top_level(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut start) = (0i32, 0usize);
+    for (i, c) in s.char_indices() {
+        match c {
+            '<' | '(' => depth += 1,
+            '>' | ')' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[start..]);
+    out
 }
 #[derive(Debug, Clone)]
 pub struct Value {
@@ -280,9 +639,9 @@ impl Region {
 impl fmt::Display for Region {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         for b in &self.blocks {
-            writeln!(f, "^{}: ", b.label)?;
+            writeln!(f, "^{}:", b.label)?;
             for op in &b.operations {
-                writeln!(f, "  {}", op.display())?;
+                writeln!(f, "  {}", format_operation(op))?;
             }
         }
         Ok(())
@@ -473,78 +832,87 @@ pub fn emit_tptir(region: &Region, entry_name: &str, kernel_attrs: &[(String, St
     for block in &region.blocks {
         out.push_str(&format!("    ^{}:\n", block.label));
         for op in &block.operations {
-            let lhs = match op.result_id {
-                Some(id) => format!("%{} = ", id),
-                None => String::new(),
-            };
-            let oo = op
-                .operands
-                .iter()
-                .map(|v| format!("%{}", v.id))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let to = opkind_to_tptir(&op.kind);
-            let oper_str = match to {
-                TptirOp::Addi
-                | TptirOp::Subi
-                | TptirOp::Muli
-                | TptirOp::Addf
-                | TptirOp::Subf
-                | TptirOp::Mulf
-                | TptirOp::And
-                | TptirOp::Or
-                | TptirOp::Xor => {
-                    let ty = op
-                        .result_type
-                        .as_ref()
-                        .map(|t| t.to_string())
-                        .unwrap_or_default();
-                    format!("tptir.{}({}) : ({}) -> {}", to.name(), oo, "i32", ty)
-                }
-                TptirOp::CmpEq | TptirOp::CmpLt => {
-                    format!("tptir.{}({}) : (i32, i32) -> i1", to.name(), oo)
-                }
-                TptirOp::Load => format!("tptir.load({})", oo),
-                TptirOp::Store => format!("tptir.store({})", oo),
-                TptirOp::Branch => format!("tptir.br {}", oo),
-                TptirOp::Return => String::from("tptir.return"),
-                TptirOp::Constant => {
-                    let val = match &op.kind {
-                        OpKind::Constant(v) => v.clone(),
-                        _ => String::from("0"),
-                    };
-                    let ty = op
-                        .result_type
-                        .as_ref()
-                        .map(|t| t.to_string())
-                        .unwrap_or_default();
-                    format!("tptir.constant {} : {}", val, ty)
-                }
-                TptirOp::Custom => String::from(""),
-                TptirOp::Gemm
-                | TptirOp::Quantize
-                | TptirOp::Dequantize
-                | TptirOp::QuantGemm
-                | TptirOp::QuantAttention => {
-                    let ty = op
-                        .result_type
-                        .as_ref()
-                        .map(|t| t.to_string())
-                        .unwrap_or_default();
-                    if ty.is_empty() {
-                        format!("tptir.{}({})", to.name(), oo)
-                    } else {
-                        format!("tptir.{}({}) : {}", to.name(), oo, ty)
-                    }
-                }
-            };
-            if !oper_str.is_empty() {
-                out.push_str(&format!("      {}{}\n", lhs, oper_str));
-            }
+            out.push_str(&format!("      {}\n", format_operation(op)));
         }
     }
     out.push_str("  }\n}\n");
     out
+}
+
+/// Format one operation as TPTIR text: `[%N = ]tptir.name(%a, %b) : sig`.
+/// This is the single source for both [`emit_tptir`] and `Region`'s
+/// `Display`, and [`parse_assembly`] reads exactly this form back.
+pub fn format_operation(op: &Operation) -> String {
+    let lhs = match op.result_id {
+        Some(id) => format!("%{} = ", id),
+        None => String::new(),
+    };
+    let oo = op
+        .operands
+        .iter()
+        .map(|v| format!("%{}", v.id))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let ty = op
+        .result_type
+        .as_ref()
+        .map(|t| t.to_string())
+        .unwrap_or_default();
+    let to = opkind_to_tptir(&op.kind);
+    let body = match &to {
+        TptirOp::Addi
+        | TptirOp::Subi
+        | TptirOp::Muli
+        | TptirOp::Addf
+        | TptirOp::Subf
+        | TptirOp::Mulf
+        | TptirOp::And
+        | TptirOp::Or
+        | TptirOp::Xor => format!("tptir.{}({}) : (i32, i32) -> {}", to.name(), oo, ty),
+        TptirOp::CmpEq | TptirOp::CmpLt => {
+            format!("tptir.{}({}) : (i32, i32) -> i1", to.name(), oo)
+        }
+        TptirOp::Load => format!("tptir.load({})", oo),
+        TptirOp::Store => format!("tptir.store({})", oo),
+        TptirOp::Branch => format!("tptir.br {}", oo),
+        TptirOp::Return => {
+            if oo.is_empty() {
+                String::from("tptir.return")
+            } else {
+                format!("tptir.return {}", oo)
+            }
+        }
+        TptirOp::Constant => {
+            let val = match &op.kind {
+                OpKind::Constant(v) => v.clone(),
+                _ => String::from("0"),
+            };
+            format!("tptir.constant {} : {}", val, ty)
+        }
+        TptirOp::Custom => {
+            let name = match &op.kind {
+                OpKind::Custom(n) => n.clone(),
+                _ => String::from("custom"),
+            };
+            if ty.is_empty() {
+                format!("tptir.{}({})", name, oo)
+            } else {
+                format!("tptir.{}({}) : {}", name, oo, ty)
+            }
+        }
+        TptirOp::Gemm
+        | TptirOp::Quantize
+        | TptirOp::Dequantize
+        | TptirOp::QuantGemm
+        | TptirOp::QuantAttention => {
+            if ty.is_empty() {
+                format!("tptir.{}({})", to.name(), oo)
+            } else {
+                format!("tptir.{}({}) : {}", to.name(), oo, ty)
+            }
+        }
+    };
+    format!("{lhs}{body}")
 }
 
 /// Build a single-block `Region` from a high-level kernel description.
@@ -617,4 +985,117 @@ pub fn build_kernel_region(
     }
     region.blocks.push(block);
     Ok(region)
+}
+
+#[cfg(test)]
+mod parser_tests {
+    use super::*;
+
+    fn kinds(r: &Region) -> Vec<String> {
+        r.blocks
+            .iter()
+            .flat_map(|b| b.operations.iter().map(|o| format!("{:?}", o.kind)))
+            .collect()
+    }
+
+    #[test]
+    fn emitted_templates_round_trip_without_dropping_ops() {
+        for name in ["vector_add", "matmul", "softmax"] {
+            let region = build_kernel_region(name, ElemType::F32, &[256]).unwrap();
+            let text = emit_tptir(&region, name, &[]);
+            let parsed = parse_assembly(&text).unwrap_or_else(|e| panic!("{name}: {e}\n{text}"));
+            assert_eq!(parsed.blocks.len(), 1, "{name}");
+            assert_eq!(parsed.blocks[0].arguments.len(), 4, "{name}");
+            assert_eq!(
+                kinds(&parsed),
+                kinds(&region),
+                "{name}: ops dropped or changed"
+            );
+        }
+    }
+
+    #[test]
+    fn display_output_reparses_with_result_ids() {
+        let region = build_kernel_region("matmul", ElemType::F32, &[64]).unwrap();
+        let reparsed = parse_assembly(&region.to_string()).unwrap();
+        assert_eq!(kinds(&reparsed), kinds(&region));
+        let ids: Vec<Option<u64>> = reparsed.blocks[0]
+            .operations
+            .iter()
+            .map(|o| o.result_id)
+            .collect();
+        assert_eq!(ids, vec![Some(10), Some(11), None]);
+    }
+
+    #[test]
+    fn native_compile_output_keeps_operations() {
+        let region = build_kernel_region("vector_add", ElemType::F32, &[8]).unwrap();
+        let out = crate::compile_native(&emit_tptir(&region, "k", &[]), "tptisa").unwrap();
+        assert!(out.contains("%10 = tptir.addf("), "{out}");
+        assert!(out.contains("tptir.return %10"), "{out}");
+    }
+
+    #[test]
+    fn unknown_operation_is_an_error_with_line_number() {
+        let src = "^entry:\n  %1 = tptir.addi(%0, %0) : (i32, i32) -> i32\n  %2 = tptir.divf(%1, %1) : (f32, f32) -> f32\n";
+        let err = parse_assembly(src).unwrap_err();
+        assert!(err.starts_with("line 3:"), "{err}");
+        assert!(err.contains("tptir.divf"), "{err}");
+    }
+
+    #[test]
+    fn unrecognised_line_is_an_error() {
+        let err = parse_assembly("^entry:\n  hello world\n").unwrap_err();
+        assert!(err.starts_with("line 2:"), "{err}");
+    }
+
+    #[test]
+    fn branch_successors_are_rejected_not_ignored() {
+        let err = parse_assembly("^entry:\n  tptir.br ^bb1\n").unwrap_err();
+        assert!(err.contains("successors"), "{err}");
+    }
+
+    #[test]
+    fn func_arguments_attach_to_entry_block() {
+        let src = "module {\n  func.func @k(%0: memref<*xf32, shared>, %1: i32) attributes {tptir.kernel} {\n    ^entry:\n      tptir.return\n  }\n}\n";
+        let r = parse_assembly(src).unwrap();
+        assert_eq!(r.blocks.len(), 1);
+        assert_eq!(r.blocks[0].arguments.len(), 2);
+        assert_eq!(
+            r.blocks[0].arguments[0].typ.kind,
+            TypeKind::MemRef(
+                vec![-1],
+                Box::new(Type::primitive("f32")),
+                AddressSpace::Shared
+            )
+        );
+    }
+
+    #[test]
+    fn named_ssa_values_resolve_consistently() {
+        let src = "func.func @k(%in: memref<*xf32>) attributes {} {\n  ^entry:\n    %v = tptir.load(%in)\n    %w = tptir.mulf(%v, %v) : (f32, f32) -> f32\n    tptir.return %w\n}\n";
+        let r = parse_assembly(src).unwrap();
+        let ops = &r.blocks[0].operations;
+        let arg = r.blocks[0].arguments[0].id;
+        assert_eq!(ops[0].operands[0].id, arg);
+        assert_eq!(ops[1].operands[0].id, ops[0].result_id.unwrap());
+        assert_eq!(ops[2].operands[0].id, ops[1].result_id.unwrap());
+    }
+
+    #[test]
+    fn parse_type_handles_shapes_and_names_containing_x() {
+        assert_eq!(
+            parse_type("tensor<16x16xf16>").unwrap(),
+            Type::tensor(vec![16, 16], Type::primitive("f16"), AddressSpace::Global)
+        );
+        assert_eq!(
+            parse_type("memref<*xindex>").unwrap(),
+            Type::memref(vec![-1], Type::primitive("index"), AddressSpace::Global)
+        );
+        assert_eq!(
+            parse_type("vector<32xf32>").unwrap(),
+            Type::vector(32, Type::primitive("f32"))
+        );
+        assert!(parse_type("quux").is_err());
+    }
 }
