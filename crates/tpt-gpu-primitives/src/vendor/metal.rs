@@ -9,8 +9,10 @@ use crate::memory::GpuBuffer;
 /// Metal backend handle
 #[derive(Clone, Debug)]
 pub struct MetalBackend {
-    /// Metal device (opaque)
+    /// Metal device (opaque). Reserved for the MPS device handle; not set yet
+    /// because `new()` always fails until the MPS path exists.
     #[cfg(feature = "metal")]
+    #[allow(dead_code)]
     device: *mut std::ffi::c_void,
 }
 
@@ -20,13 +22,18 @@ unsafe impl Send for MetalBackend {}
 unsafe impl Sync for MetalBackend {}
 
 impl MetalBackend {
-    /// Create a new Metal backend
+    /// Create a new Metal backend.
+    ///
+    /// Always fails for now: no MPS device is bound and the GEMM/attention/conv
+    /// kernels are not implemented. Reporting unavailable lets
+    /// `VendorBackend::detect` fall back to the simulated path instead of
+    /// routing every kernel into an unsupported stub.
     pub fn new() -> TptpResult<Self> {
         #[cfg(feature = "metal")]
         {
-            Ok(MetalBackend {
-                device: std::ptr::null_mut(),
-            })
+            Err(TptpError::vendor_unavailable(
+                "Metal MPS backend not implemented yet",
+            ))
         }
         #[cfg(not(feature = "metal"))]
         {
