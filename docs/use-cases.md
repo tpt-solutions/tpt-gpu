@@ -26,7 +26,7 @@ All layers run without GPU hardware, so you can develop, test, and validate befo
 | Check that the fallback path is correct | `cargo test -p tpt-gpu-primitives --features sim` |
 | Run LLM inference without a GPU | `GpuInferenceEngine` routes CUDA → ROCm → Metal → TPTIR/CPU fallback automatically; the full pipeline (arch templates, KV cache, RoPE) runs on the fallback kernels |
 | Check your environment is ready | `cargo run -p tpt-gpu-doctor` — reports PASS/FAIL/WARN for toolchain, fmt/clippy gates, and vendor SDKs |
-| Try the Python API on CPU | `tptr` imports without a GPU; the layer6 suite (122 passing) exercises the CPU path |
+| Try the Python API on CPU | `tptr` imports without a GPU; the layer6 suite (143 passing) exercises the CPU path |
 
 ## Call TPT GPU from Python / PyTorch
 
