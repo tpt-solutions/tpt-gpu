@@ -1784,7 +1784,9 @@ fn quant_layer_gemm(
     let wn = w.len().min(weight.num_elements());
     let _ = weight.copy_to_host(&mut w[..wn]);
 
-    let mut act = vec![0.0f32; in_dim];
+    // One output row per activation row; the kernel sees the rows as columns of B.
+    let rows = (activation.num_elements() / in_dim).max(1);
+    let mut act = vec![0.0f32; rows * in_dim];
     let an = act.len().min(activation.num_elements());
     let _ = activation.copy_to_host(&mut act[..an]);
 
@@ -1832,7 +1834,10 @@ fn quant_layer_gemm(
                 .clamp(-max_int, max_int) as i8;
             let packed_col = col / pack_factor;
             let shift = (col % pack_factor) * bits_u;
-            packed[row * packed_k + packed_col] |= ((val as u8) << shift) as i8;
+            // Keep only the low `bits` of the two's-complement value so a
+            // negative weight cannot overwrite the neighbouring field.
+            let field = (val as u8) & (((1u16 << bits_u) - 1) as u8);
+            packed[row * packed_k + packed_col] |= (field << shift) as i8;
         }
     }
 
@@ -1849,10 +1854,16 @@ fn quant_layer_gemm(
         .copy_from_host(&packed)
         .map_err(|e| TptrError::new(ErrorCode::AllocationFailure, e.to_string()))?;
 
-    // b_f32 = activation^T [in_dim, 1].
-    let mut b_buf = pool.checkout_2d(in_dim, 1)?;
+    // b_f32 = activation^T [in_dim, rows].
+    let mut act_t = vec![0.0f32; in_dim * rows];
+    for r in 0..rows {
+        for kk in 0..in_dim {
+            act_t[kk * rows + r] = act[r * in_dim + kk];
+        }
+    }
+    let mut b_buf = pool.checkout_2d(in_dim, rows)?;
     b_buf
-        .copy_from_host(&act)
+        .copy_from_host(&act_t)
         .map_err(|e| TptrError::new(ErrorCode::AllocationFailure, e.to_string()))?;
 
     let mut sc_buf = pool.checkout(Shape::dim2(out_dim, groups_per_row))?;
@@ -1867,23 +1878,31 @@ fn quant_layer_gemm(
     )
     .map_err(|e| TptrError::new(ErrorCode::AllocationFailure, e.to_string()))?;
 
-    // dequant(W^T) @ act^T → [out_dim, 1]; reshape to [1, out_dim].
-    let mut r_buf = pool.checkout_2d(out_dim, 1)?;
-    r_buf = quant_k
+    // dequant(W^T) @ act^T → [out_dim, rows]. The kernel must unpack at `bits`,
+    // the width the weights were packed with above.
+    let r_buf = pool.checkout_2d(out_dim, rows)?;
+    let r_buf = quant_k
+        .for_bits(bits)
         .execute_into(&a_buf, &b_buf, &sc_buf, &zp_buf, Some(r_buf))
         .map_err(|e| TptrError::new(ErrorCode::LaunchFailure, e.to_string()))?;
 
-    // Transpose [out_dim, 1] → [1, out_dim].
-    let mut out_raw = vec![0.0f32; out_dim];
-    let rn = out_raw.len().min(r_buf.num_elements());
-    let _ = r_buf.copy_to_host(&mut out_raw[..rn]);
+    // Transpose [out_dim, rows] → [rows, out_dim].
+    let mut res = vec![0.0f32; out_dim * rows];
+    let rn = res.len().min(r_buf.num_elements());
+    let _ = r_buf.copy_to_host(&mut res[..rn]);
+    let mut out_raw = vec![0.0f32; rows * out_dim];
+    for o in 0..out_dim {
+        for r in 0..rows {
+            out_raw[r * out_dim + o] = res[o * rows + r];
+        }
+    }
 
     // Recycle the f32 scratch buffers back to the pool.
     pool.release(b_buf);
     pool.release(sc_buf);
     pool.release(r_buf);
 
-    vec_to_buf_pool(out_raw, 1, out_dim, pool)
+    vec_to_buf_pool(out_raw, rows, out_dim, pool)
 }
 
 /// Expand GQA/MQA KV head layout to match the full query-head count.
@@ -2917,6 +2936,108 @@ mod tests {
             rope_config: rope_config_for_arch(&info.arch, &info),
             pool: ScratchPool::new(),
             tokenizer: None,
+        }
+    }
+
+    /// Quantized layers must give the same KV cache whether the prompt is
+    /// prefilled as one batch or token by token. Both paths quantize the same
+    /// weights the same way, so only the batching can make them differ.
+    #[test]
+    fn quantized_batched_prefill_matches_token_by_token() {
+        for bits in [2u8, 4, 8] {
+            check_quantized_prefill_matches_serial(bits);
+        }
+    }
+
+    fn check_quantized_prefill_matches_serial(bits: u8) {
+        let (hidden, ffn, heads, ctx, layers, vocab) = (64, 128, 4, 32, 2, 50);
+        let prompt: Vec<u32> = vec![3, 7, 11, 2, 9];
+
+        let mut batched = sized_engine(hidden, ffn, heads, ctx, layers, vocab);
+        batched.info.per_layer_bits = vec![bits; layers as usize];
+        assert!(
+            batched.prefill(&prompt).unwrap(),
+            "{bits}-bit batched prefill"
+        );
+
+        let mut serial = sized_engine(hidden, ffn, heads, ctx, layers, vocab);
+        serial.info.per_layer_bits = vec![bits; layers as usize];
+        for &t in &prompt {
+            serial.forward_logits(t).unwrap();
+        }
+
+        assert_eq!(batched.kv_cache.seq_len, serial.kv_cache.seq_len);
+        let len = prompt.len();
+        for layer in 0..layers as usize {
+            for (name, got, want) in [
+                (
+                    "K",
+                    batched.kv_cache.get_k_at(layer, len).to_vec(),
+                    serial.kv_cache.get_k_at(layer, len).to_vec(),
+                ),
+                (
+                    "V",
+                    batched.kv_cache.get_v_at(layer, len).to_vec(),
+                    serial.kv_cache.get_v_at(layer, len).to_vec(),
+                ),
+            ] {
+                assert_eq!(got.len(), want.len(), "layer {layer} {name} length");
+                for (i, (g, w)) in got.iter().zip(&want).enumerate() {
+                    assert!(
+                        (g - w).abs() <= 1e-3 * (1.0 + w.abs()),
+                        "layer {layer} {name}[{i}]: batched {g}, token-by-token {w}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A quantized projection must approximate the float product. The tolerance
+    /// is relative to the largest output value, and is set by the bit width.
+    #[test]
+    fn quantized_projection_matches_float_reference() {
+        let mut seed = 99u32;
+        let mut rnd = |n: usize| -> Vec<f32> {
+            (0..n)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    ((seed >> 8) as f32 / (1u32 << 24) as f32) * 2.0 - 1.0
+                })
+                .collect()
+        };
+        let (rows, in_dim, out_dim) = (3usize, 64usize, 32usize);
+        let x = rnd(rows * in_dim);
+        let w = rnd(in_dim * out_dim);
+        let act = buf_2d(&x, rows, in_dim);
+        let wbuf = buf_2d(&w, in_dim, out_dim);
+        let quant = QuantGemmKernel::with_vendor(VendorBackend::detect());
+
+        let mut reference = vec![0.0f32; rows * out_dim];
+        for r in 0..rows {
+            for o in 0..out_dim {
+                reference[r * out_dim + o] = (0..in_dim)
+                    .map(|k| x[r * in_dim + k] * w[k * out_dim + o])
+                    .sum();
+            }
+        }
+        let scale = reference.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+
+        for (bits, tol) in [(8u8, 0.02f32), (4, 0.20)] {
+            let mut pool = ScratchPool::new();
+            let got_buf = quant_layer_gemm(&quant, &act, &wbuf, bits, &mut pool).unwrap();
+            assert_eq!(got_buf.dim(0), Some(rows), "{bits}-bit output rows");
+            assert_eq!(got_buf.dim(1), Some(out_dim), "{bits}-bit output cols");
+            let mut got = vec![0.0f32; rows * out_dim];
+            got_buf.copy_to_host(&mut got).unwrap();
+            let max_err = got
+                .iter()
+                .zip(&reference)
+                .map(|(g, r)| (g - r).abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                max_err <= tol * scale,
+                "{bits}-bit: max error {max_err} exceeds {tol} x max |y| ({scale})"
+            );
         }
     }
 

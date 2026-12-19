@@ -681,3 +681,10 @@ Open, found during this work:
 
 ### Phase 18 — copy-cost measurement (2026-12-20)
 - [x] Measure the copy-to-host cost in the GEMM fallback. Method: a temporary release probe (since deleted) timed the A and B `copy_to_host` calls and the C write-back against a full `GemmKernel::execute`, on the prefill projection shapes with 20 reps. Result: the copies take 9% (128x512x512), 6% (128x512x1024) and 6% (128x1024x512) of the call. Compute is about 91–94%. The copies are not the bottleneck. Replacing them would save about 6–9% of GEMM time. That is not worth doing before the thread-level decision in Phase 18.
+
+### Quantized inference: bugs found by the batched-prefill test (2026-12-20)
+A test comparing batched and token-by-token prefill on quantized layers (`quantized_batched_prefill_matches_token_by_token`) failed. Following it up found three bugs, all fixed:
+- [x] Batched quantized projections failed: `quant_layer_gemm` handled one activation row. The rows are now columns of B, so the whole batch runs in one call, and the result is transposed back to `[rows, out]`.
+- [x] The quantized kernel unpacked weights at its own default of 4 bits, whatever width the runtime packed them with. `QuantGemmKernel::for_bits` gives a kernel at the layer's width.
+- [x] Weights were treated as unsigned, so negative values were wrong. The kernel fallback now sign-extends each field. The runtime also masks each value to `bits` before packing, so a negative value no longer overwrites the next field.
+- [x] Tests: the batched-vs-serial check runs at 2, 4 and 8 bits. A new float-reference test checks the quantized projection against an f32 matmul (tolerance 2% of max |y| at 8 bits, 20% at 4 bits). The 4-bit tolerance was chosen before running the test, not tuned to fit.

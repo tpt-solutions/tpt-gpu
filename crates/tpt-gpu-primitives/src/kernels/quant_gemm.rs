@@ -74,6 +74,17 @@ impl QuantGemmKernel {
         self
     }
 
+    /// A kernel on the same backend that unpacks weights stored at `bits`.
+    ///
+    /// The kernel reads its bit width from `params`, so a caller whose weights
+    /// are packed at another width must use this to get a matching kernel.
+    pub fn for_bits(&self, bits: u8) -> Self {
+        Self::with_vendor(self.vendor.clone()).with_params(QuantGemmParams {
+            bits,
+            ..self.params.clone()
+        })
+    }
+
     /// Execute quantized GEMM: `C_f32 = dequant(A_packed) * B_f32`.
     ///
     /// * `a_packed` — packed integer weights stored as `i8` (2/4/8 bits packed per byte)
@@ -242,7 +253,16 @@ impl QuantGemmKernel {
                 } else {
                     0
                 };
-                let raw = (raw_byte >> shift) & mask;
+                let field = ((raw_byte >> shift) & mask) as i32;
+                // Weights are signed (two's complement within `bits`): a field
+                // with the top bit set is negative.
+                let raw = if bits < 8 && field >= (1 << (bits - 1)) {
+                    field - (1 << bits)
+                } else if bits == 8 {
+                    raw_byte as i8 as i32
+                } else {
+                    field
+                };
 
                 let group_idx = col / group_size;
                 let sc_idx = row * groups_per_row + group_idx;
