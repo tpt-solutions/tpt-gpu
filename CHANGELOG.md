@@ -54,6 +54,8 @@ Targets the next crate release after `0.1.0` (expected `0.2.0`).
 - All Rust crates consolidated into a single root `crates/` Cargo workspace (Phase 8): 21 surviving crates moved from `layer2_tptd/rust`, `layer3_tptc/rust`, `layer4_tptr`, `layer5_tptp`, `layer6_tptf`, `layer7_tptb`, and `tools/` into `crates/<package-name>/`. Stale orphan workspace manifests and lockfiles removed.
 - `layer6_tptf` deleted; its real JAX primitive/autodiff implementation was ported into `layer6_framework/tptr/jax/ops.py`.
 - Docs paths reconciled to the `crates/` layout (CLAUDE.md, CI workflows, tutorials).
+- `tpt-gpu-script-cli` reworked into a library plus a thin `tpt` binary. The dispatcher now includes `inspect` and `doctor` subcommands.
+- Dependency bumps merged via Dependabot (lock-file updates; no public API change): `tokio` 1.54.1, `ureq` 3.5.1, `pyo3` 0.29.3, `cc` 1.11.1, `toml` 1.2.1.
 
 ### Fixed
 - **CI was fully broken on every runner**: `tpt-gpu-uir-adapter` depended on the sibling `tpt-uir` workspace via `path = "../../../tpt-uir/..."`, which only resolves when both repos are checked out side by side. On CI that directory never exists, so *workspace manifest loading itself* failed (`failed to read .../tpt-uir/crates/tpt-uir-core/Cargo.toml`) and every cargo job died before running. The three `tpt-uir-*` deps are now git deps pinned to an exact rev, so a standalone clone of `tpt-gpu` builds.

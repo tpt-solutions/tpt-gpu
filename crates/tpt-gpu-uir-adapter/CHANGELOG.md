@@ -15,12 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Pending changes for the next crate release after `0.1.0`.
 
-## [0.1.0]
-
 ### Added
 
-- Initial release: Lossless TPTIR → TPT-UIR ingestion adapter plus GGUF→TPTIR lowering, wired into kernelgen and runtime module loading.
-- Published as part of the TPT GPU `0.1.0` workspace release.
+- Initial release (not part of the `0.1.0` crates.io publish): lossless TPTIR → TPT-UIR ingestion adapter, plus a reverse pass and a GGUF → TPTIR lowering for a Llama-3 decoder block. Wired into `tpt-gpu-kernelgen` and runtime module loading.
+
+### Fixed
+
+- The three `tpt-uir-*` dependencies are git dependencies pinned to an exact revision. Previously they were path dependencies on a sibling checkout, which broke workspace loading on CI and in any standalone clone.
 
 ---
 

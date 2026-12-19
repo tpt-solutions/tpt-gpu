@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Pending changes for the next crate release after `0.1.0`.
 
+### Changed
+
+- Reworked the CLI into a library (`src/lib.rs`) plus a thin `tpt` binary, so subcommands are unit-testable.
+- `tpt` is the canonical binary name. `cargo install tpt-gpu-script-cli` installs both `tpt` and `tpt-gpu-script`.
+
+- The dispatcher exposes `tpt inspect` and `tpt doctor` subcommands alongside `check`, `compile`, `run`, `ops`, `modules`, `docs`, `compat`, `new`, and `init`.
+
 ## [0.1.0]
 
 ### Added

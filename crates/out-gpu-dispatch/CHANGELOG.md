@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Pending changes for the next crate release after `0.1.0`.
 
+### Changed
+
+- `pyo3` bumped to 0.29.3 (Dependabot). Lock-file update only.
+
 ## [0.1.0]
 
 ### Added

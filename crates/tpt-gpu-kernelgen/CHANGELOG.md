@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Pending changes for the next crate release after `0.1.0`.
 
+### Added
+
+- `--output-tptuir <file>` on `generate`, which emits TPT-UIR alongside TPTIR (via `tpt-gpu-uir-adapter`).
+
+### Fixed
+
+- Emit-TPTUIR integration test updated to match the pinned `tpt-uir` dependencies.
+
 ## [0.1.0]
 
 ### Added

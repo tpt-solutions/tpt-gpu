@@ -193,7 +193,7 @@ layer7_tptb/     TPT Script examples and language spec
 
 | Crate | Binary | Description |
 |-------|--------|-------------|
-| `tpt-gpu-script-cli` | `tpt` (also `tpt-gpu-script`) | TPT Script compiler CLI — `tpt check`, `tpt compile`, `tpt fmt`, `tpt run` |
+| `tpt-gpu-script-cli` | `tpt` (also `tpt-gpu-script`) | TPT Script compiler CLI — `tpt check`, `tpt compile`, `tpt run`, `tpt ops`, `tpt docs`, `tpt inspect`, `tpt doctor` |
 | `tpt-gpu-script-lsp` | `tpt-gpu-script-lsp` | Language Server — IDE completions, hover, diagnostics, formatting |
 | `tpt-gpu-script-format` | _(library)_ | TPT Script formatter/linter — `format()`/`lint()` from Rust |
 | `tpt-gpu-compiler` | _(library)_ | Rust port of the TPTIR compiler stack |
@@ -266,12 +266,6 @@ We welcome contributions. Please read [CONTRIBUTING.md](CONTRIBUTING.md) for how
 | [Tutorials](docs/tutorials/) | 17 hands-on tutorials from basics to advanced |
 | [Architecture](CLAUDE.md) | Developer guide and build instructions |
 | [Model Registry](MODELS_REGISTRY.md) | Shared GGUF model registry format |
-
----
-
-## Security
-
-Please see [SECURITY.md](SECURITY.md) for security policies and reporting vulnerabilities.
 
 ---
 

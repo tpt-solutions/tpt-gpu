@@ -11,6 +11,10 @@ TPT Runtime — core allocator, scheduler, and kernel launch library for the TPT
 - **Kernel launch** — `KernelConfig`, `ArgumentBuffer`, `KernelHandle`
 - **LLM inference engine** — routes forward-pass ops through layer5 kernel handles; auto-detects CUDA → ROCm → Metal → TPTIR
 - **KV cache** — sliding-window host-side K/V cache for indefinite-length decoding
+- **Module loading** — `Device::load_module(tptir_text)` compiles TPTIR text into a runnable `Kernel`; `Device::load_module_tptuir(path)` does the same from a TPT-UIR file
+- **GGUF tokenizer** — exposes the model's vocabulary, BPE merges, and special tokens
+- **Multi-GPU** — `Device::new_cuda(id)` selects a CUDA device by index
+- **Vendor-aware engine** — `GpuInferenceEngine::load_with_vendor` loads a GGUF model with the vendor backend you choose
 
 ## Usage
 

@@ -23,6 +23,9 @@ cargo run -- generate matmul --elem f32 --shape 1024
 # AI-assisted pipeline (requires an AI provider — see Prerequisites)
 cargo run -- ai-generate flash_attention --elem f32 --shape 1024
 
+# Also emit TPT-UIR alongside the TPTIR output (via tpt-gpu-uir-adapter)
+cargo run -- generate matmul --elem f32 --shape 1024 --output-tptuir matmul.tptuir
+
 # Validate a hand-written or generated TPTIR file
 cargo run -- validate path/to/kernel.tptir
 

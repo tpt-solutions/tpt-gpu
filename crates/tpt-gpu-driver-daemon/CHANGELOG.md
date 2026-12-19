@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Pending changes for the next crate release after `0.1.0`.
 
+### Changed
+
+- `tokio` bumped to 1.54.1 (Dependabot). Lock-file update only.
+
 ## [0.1.0]
 
 ### Added

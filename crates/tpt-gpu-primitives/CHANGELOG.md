@@ -15,6 +15,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Pending changes for the next crate release after `0.1.0`.
 
+### Added
+
+- Multi-GPU device selection for the CUDA backend (`vendor/cuda.rs`, `vendor/mod.rs`).
+- `GpuBuffer::reshape()` for reusing a buffer under a new shape.
+
+### Changed
+
+- Software-fallback kernels (GEMM, Attention, Embedding, RMSNorm, Softmax, QuantGEMM) now perform real arithmetic. Previously they returned no-op or zeroed output. CPU inference is numerically meaningful end-to-end.
+
+### Fixed
+
+- Embedding kernel fix.
+- Small CUDA backend fix in `vendor/cuda.rs`.
+
 ## [0.1.0]
 
 ### Added

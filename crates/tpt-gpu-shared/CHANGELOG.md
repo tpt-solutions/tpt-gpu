@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Pending changes for the next crate release after `0.1.0`.
 
+### Changed
+
+- `ureq` bumped to 3.5.1 (Dependabot). Lock-file update only.
+
+### Fixed
+
+- `test_ollama_list_models_fallback` now points at a closed port. It previously called the live `localhost:11434` server, so its result depended on whether Ollama was running on the developer's machine.
+
 ## [0.1.0]
 
 ### Added

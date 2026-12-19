@@ -9,8 +9,6 @@ This document tracks the completion of all tasks for the TPT Script v1.0.0 publi
 ### Documentation
 - [x] **README.md** - Comprehensive repository overview with badges, quick start, architecture, features
 - [x] **LICENSE-MIT** / **LICENSE-APACHE** - Dual-licensed under MIT or Apache 2.0 with LLVM Exception
-- [x] **SECURITY.md** - Security policy and vulnerability reporting
-- [x] **CODE_OF_CONDUCT.md** - Contributor Covenant Code of Conduct
 - [x] **CHANGELOG.md** - Complete changelog from v0.1.0-beta to v1.0.0
 - [x] **RELEASE_NOTES.md** - Detailed release notes (in layer7_tptb/)
 
