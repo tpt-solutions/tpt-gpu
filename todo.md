@@ -677,4 +677,7 @@ Open, found during this work:
 - [x] Time the attention loop on its own. It is 3% of prefill, so batching it is not worth doing now.
 - [x] Replace the scalar fallback GEMM (done: `gemm_host` in gemm.rs, i-k-j loop with k-blocking of 64; the naive loop is kept as a test reference, and tests compare the two across shapes that cross the block boundary, plus NaN/Inf and beta=0 cases) (`crates/tpt-gpu-primitives/src/kernels/gemm.rs::tptir_fallback_gemm`) with a cache-blocked kernel; keep the scalar version as the test reference and assert both agree within tolerance
 - [ ] Decide whether to parallelise rows across threads; check the workspace dependency policy before adding a thread-pool crate
-- [x] Record before/after numbers from the same ignored test: batched prefill 1855 ms -> 179 ms (about 10x); token-by-token 4306 ms -> 1757 ms. The copy-to-host cost in the fallback is not yet measured separately and is still open
+- [x] Record before/after numbers from the same ignored test: batched prefill 1855 ms -> 179 ms (about 10x); token-by-token 4306 ms -> 1757 ms. Copy cost measured (see next item): the host copies are 6–9% of each GEMM call, so they are not the bottleneck
+
+### Phase 18 — copy-cost measurement (2026-12-20)
+- [x] Measure the copy-to-host cost in the GEMM fallback. Method: a temporary release probe (since deleted) timed the A and B `copy_to_host` calls and the C write-back against a full `GemmKernel::execute`, on the prefill projection shapes with 20 reps. Result: the copies take 9% (128x512x512), 6% (128x512x1024) and 6% (128x1024x512) of the call. Compute is about 91–94%. The copies are not the bottleneck. Replacing them would save about 6–9% of GEMM time. That is not worth doing before the thread-level decision in Phase 18.
