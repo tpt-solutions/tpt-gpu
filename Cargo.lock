@@ -1886,6 +1886,7 @@ dependencies = [
 name = "tpt-gpu-script-cli"
 version = "0.1.0"
 dependencies = [
+ "tpt-gpu-compiler",
  "tpt-gpu-model-registry",
  "tpt-gpu-script-core",
 ]
