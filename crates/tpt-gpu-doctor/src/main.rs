@@ -43,6 +43,7 @@ fn main() -> ExitCode {
     let mut checks: Vec<Check> = Vec::new();
 
     checks.push(toolchain());
+    checks.push(tptir_backend());
 
     if !fast {
         checks.push(run_gate(
@@ -240,6 +241,28 @@ fn vendor_metal() -> Check {
         } else {
             "could not query display hardware via system_profiler".to_string()
         },
+    }
+}
+
+/// Reports whether kernels can be compiled. Without the TPTIR C backend the
+/// compile API fails loudly (todo.md Phase 17, B6), so this is a warning, not a failure.
+fn tptir_backend() -> Check {
+    let backend = tpt_gpu_primitives::ffi::tptir_ffi::backend_name();
+    if backend == "none" {
+        Check {
+            name: "TPTIR compiler",
+            status: Status::Warn,
+            detail: format!(
+                "backend: {backend}. Kernel compilation is unavailable; build with the \
+                 `tptir-backend` feature to compile kernels"
+            ),
+        }
+    } else {
+        Check {
+            name: "TPTIR compiler",
+            status: Status::Pass,
+            detail: format!("backend: {backend}"),
+        }
     }
 }
 

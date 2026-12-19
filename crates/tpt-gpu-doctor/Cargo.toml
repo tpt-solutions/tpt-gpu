@@ -14,3 +14,6 @@ categories = ["command-line-utilities", "development-tools"]
 [[bin]]
 name = "tpt-gpu-doctor"
 path = "src/main.rs"
+
+[dependencies]
+tpt-gpu-primitives = { path = "../tpt-gpu-primitives", version = "0.1.0" }
