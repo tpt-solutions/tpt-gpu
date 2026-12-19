@@ -2,8 +2,15 @@
 //!
 //! Stable C interface over `tpt-gpu-runtime`. Generated header:
 //! `include/tptr/tptr_capi.h` (see `cbindgen.toml`).
+//!
+//! Safety model: every export that touches a device goes through
+//! [`run_on_device`], which rejects null pointers, recovers a poisoned mutex,
+//! and catches Rust panics. A panic must never unwind across the `extern "C"`
+//! boundary (that is undefined behaviour), so it is converted to
+//! `ErrorGeneric` with a message readable via `tptr_last_error`.
 #![allow(non_camel_case_types)]
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Mutex;
 use tpt_gpu_runtime::device::DeviceProperties;
 use tpt_gpu_runtime::{
@@ -38,6 +45,7 @@ pub struct tptr_kernel_handle_t {
 
 /// Status codes returned by the C API.
 #[repr(i32)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum tptr_status_t {
     TptrOk = 0,
     ErrorGeneric = -1,
@@ -66,9 +74,43 @@ thread_local! {
         const { std::cell::RefCell::new(String::new()) };
 }
 
+fn set_last_error(msg: &str) {
+    LAST_ERROR.with(|e| e.borrow_mut().clone_from(&msg.to_string()));
+}
+
 fn store_err(err: &TptrError) -> tptr_status_t {
-    LAST_ERROR.with(|e| e.borrow_mut().clone_from(&err.to_string()));
+    set_last_error(&err.to_string());
     map_err(err)
+}
+
+/// Run `f` with exclusive access to the device behind `dev`.
+///
+/// Returns `Err(ErrorNullPointer)` for a null handle and `Err(ErrorGeneric)` if
+/// `f` panicked. A mutex poisoned by an earlier panic is recovered, because the
+/// device state is still usable for the next call.
+fn run_on_device<R>(
+    dev: *mut tptr_device_t,
+    f: impl FnOnce(&mut Device) -> R,
+) -> Result<R, tptr_status_t> {
+    if dev.is_null() {
+        return Err(tptr_status_t::ErrorNullPointer);
+    }
+    // SAFETY: the caller passes a handle obtained from `tptr_device_create`/`open`
+    // and not yet destroyed. Null is rejected above.
+    let dev_ref: &tptr_device_t = unsafe { &*dev };
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut guard = dev_ref.inner.lock().unwrap_or_else(|p| p.into_inner());
+        f(&mut guard)
+    }))
+    .map_err(|_| {
+        set_last_error("internal panic in tptr runtime");
+        tptr_status_t::ErrorGeneric
+    })
+}
+
+/// Run a non-device operation, converting any panic into `None`.
+fn catch_panic<R>(f: impl FnOnce() -> R) -> Option<R> {
+    catch_unwind(AssertUnwindSafe(f)).ok()
 }
 
 #[no_mangle]
@@ -80,8 +122,15 @@ pub extern "C" fn tptr_device_create(
     if out.is_null() {
         return tptr_status_t::ErrorNullPointer;
     }
-    let props = DeviceProperties::simulated(&format!("TPT Device {}", index), total_memory_bytes);
-    let dev = Device::new_simulated(index as u64, props);
+    let created = catch_panic(|| {
+        let props =
+            DeviceProperties::simulated(&format!("TPT Device {}", index), total_memory_bytes);
+        Device::new_simulated(index as u64, props)
+    });
+    let Some(dev) = created else {
+        set_last_error("internal panic while creating device");
+        return tptr_status_t::ErrorGeneric;
+    };
     unsafe {
         *out = Box::into_raw(Box::new(tptr_device_t {
             inner: Mutex::new(dev),
@@ -99,8 +148,8 @@ pub extern "C" fn tptr_device_open(_index: u32, out: *mut *mut tptr_device_t) ->
     if out.is_null() {
         return tptr_status_t::ErrorNullPointer;
     }
-    match Device::open() {
-        Ok(dev) => {
+    match catch_panic(Device::open) {
+        Some(Ok(dev)) => {
             unsafe {
                 *out = Box::into_raw(Box::new(tptr_device_t {
                     inner: Mutex::new(dev),
@@ -108,17 +157,18 @@ pub extern "C" fn tptr_device_open(_index: u32, out: *mut *mut tptr_device_t) ->
             };
             tptr_status_t::TptrOk
         }
-        Err(e) => store_err(&e),
+        Some(Err(e)) => store_err(&e),
+        None => {
+            set_last_error("internal panic while opening device");
+            tptr_status_t::ErrorGeneric
+        }
     }
 }
 
 /// Returns non-zero if the device is backed by real hardware (e.g. CUDA).
 #[no_mangle]
 pub extern "C" fn tptr_device_is_real(dev: *mut tptr_device_t) -> u32 {
-    if dev.is_null() {
-        return 0;
-    }
-    unsafe { (*dev).inner.lock().unwrap().is_real() as u32 }
+    run_on_device(dev, |d| d.is_real() as u32).unwrap_or(0)
 }
 
 #[no_mangle]
@@ -136,7 +186,7 @@ pub extern "C" fn tptr_device_allocate(
     access: u32,
     out: *mut *mut tptr_memory_t,
 ) -> tptr_status_t {
-    if dev.is_null() || out.is_null() {
+    if out.is_null() {
         return tptr_status_t::ErrorNullPointer;
     }
     let mt = match mem_type {
@@ -149,12 +199,9 @@ pub extern "C" fn tptr_device_allocate(
         2 => MemAccess::WriteOnly,
         _ => MemAccess::ReadWrite,
     };
-    let result = unsafe {
-        (*dev)
-            .inner
-            .lock()
-            .unwrap()
-            .allocate(size, MemoryRegion::Global, mt, acc)
+    let result = match run_on_device(dev, |d| d.allocate(size, MemoryRegion::Global, mt, acc)) {
+        Ok(r) => r,
+        Err(status) => return status,
     };
     match result {
         Ok(alloc) => {
@@ -174,11 +221,13 @@ pub extern "C" fn tptr_device_free(
         return tptr_status_t::ErrorNullPointer;
     }
     let alloc = unsafe { (*mem).inner.clone() };
-    let result = unsafe { (*dev).inner.lock().unwrap().free(&alloc) };
+    let outcome = run_on_device(dev, |d| d.free(&alloc));
+    // The handle is consumed even on failure, matching the documented contract.
     unsafe { drop(Box::from_raw(mem)) };
-    match result {
-        Ok(()) => tptr_status_t::TptrOk,
-        Err(e) => store_err(&e),
+    match outcome {
+        Ok(Ok(())) => tptr_status_t::TptrOk,
+        Ok(Err(e)) => store_err(&e),
+        Err(status) => status,
     }
 }
 
@@ -190,21 +239,15 @@ pub extern "C" fn tptr_device_memcpy_htod(
     size: u64,
     dst_offset: u64,
 ) -> tptr_status_t {
-    if dev.is_null() || dst.is_null() || src.is_null() {
+    if dst.is_null() || src.is_null() {
         return tptr_status_t::ErrorNullPointer;
     }
     let slice = unsafe { std::slice::from_raw_parts(src, size as usize) };
     let alloc = unsafe { (*dst).inner.clone() };
-    let result = unsafe {
-        (*dev)
-            .inner
-            .lock()
-            .unwrap()
-            .memcpy_htod(&alloc, slice, size, dst_offset)
-    };
-    match result {
-        Ok(()) => tptr_status_t::TptrOk,
-        Err(e) => store_err(&e),
+    match run_on_device(dev, |d| d.memcpy_htod(&alloc, slice, size, dst_offset)) {
+        Ok(Ok(())) => tptr_status_t::TptrOk,
+        Ok(Err(e)) => store_err(&e),
+        Err(status) => status,
     }
 }
 
@@ -216,21 +259,15 @@ pub extern "C" fn tptr_device_memcpy_dtoh(
     size: u64,
     src_offset: u64,
 ) -> tptr_status_t {
-    if dev.is_null() || src.is_null() || dst.is_null() {
+    if src.is_null() || dst.is_null() {
         return tptr_status_t::ErrorNullPointer;
     }
     let slice = unsafe { std::slice::from_raw_parts_mut(dst, size as usize) };
     let alloc = unsafe { (*src).inner.clone() };
-    let result = unsafe {
-        (*dev)
-            .inner
-            .lock()
-            .unwrap()
-            .memcpy_dtoh(slice, &alloc, size, src_offset)
-    };
-    match result {
-        Ok(()) => tptr_status_t::TptrOk,
-        Err(e) => store_err(&e),
+    match run_on_device(dev, |d| d.memcpy_dtoh(slice, &alloc, size, src_offset)) {
+        Ok(Ok(())) => tptr_status_t::TptrOk,
+        Ok(Err(e)) => store_err(&e),
+        Err(status) => status,
     }
 }
 
@@ -240,15 +277,19 @@ pub extern "C" fn tptr_device_create_kernel(
     name: *const std::os::raw::c_char,
     out: *mut *mut tptr_kernel_t,
 ) -> tptr_status_t {
-    if dev.is_null() || out.is_null() || name.is_null() {
+    if out.is_null() || name.is_null() {
         return tptr_status_t::ErrorNullPointer;
     }
     let name = unsafe { std::ffi::CStr::from_ptr(name) }
         .to_string_lossy()
         .into_owned();
-    let kernel = unsafe { (*dev).inner.lock().unwrap().create_kernel(&name) };
-    unsafe { *out = Box::into_raw(Box::new(tptr_kernel_t { inner: kernel })) };
-    tptr_status_t::TptrOk
+    match run_on_device(dev, |d| d.create_kernel(&name)) {
+        Ok(kernel) => {
+            unsafe { *out = Box::into_raw(Box::new(tptr_kernel_t { inner: kernel })) };
+            tptr_status_t::TptrOk
+        }
+        Err(status) => status,
+    }
 }
 
 #[no_mangle]
@@ -257,18 +298,19 @@ pub extern "C" fn tptr_device_load_module(
     tptir_text: *const std::os::raw::c_char,
     out: *mut *mut tptr_kernel_t,
 ) -> tptr_status_t {
-    if dev.is_null() || out.is_null() || tptir_text.is_null() {
+    if out.is_null() || tptir_text.is_null() {
         return tptr_status_t::ErrorNullPointer;
     }
     let text = unsafe { std::ffi::CStr::from_ptr(tptir_text) }
         .to_string_lossy()
         .into_owned();
-    match unsafe { (*dev).inner.lock().unwrap().load_module(&text) } {
-        Ok(kernel) => {
+    match run_on_device(dev, |d| d.load_module(&text)) {
+        Ok(Ok(kernel)) => {
             unsafe { *out = Box::into_raw(Box::new(tptr_kernel_t { inner: kernel })) };
             tptr_status_t::TptrOk
         }
-        Err(e) => store_err(&e),
+        Ok(Err(e)) => store_err(&e),
+        Err(status) => status,
     }
 }
 
@@ -311,14 +353,18 @@ pub extern "C" fn tptr_device_launch_kernel(
     cfg: *mut tptr_kernel_config_t,
     out: *mut *mut tptr_kernel_handle_t,
 ) -> tptr_status_t {
-    if dev.is_null() || kernel.is_null() || cfg.is_null() || out.is_null() {
+    if kernel.is_null() || cfg.is_null() || out.is_null() {
         return tptr_status_t::ErrorNullPointer;
     }
     let k = unsafe { (*kernel).inner.clone() };
     let c = unsafe { (*cfg).inner.clone() };
-    let handle = unsafe { (*dev).inner.lock().unwrap().launch_kernel(&k, &c, &[]) };
-    unsafe { *out = Box::into_raw(Box::new(tptr_kernel_handle_t { inner: handle })) };
-    tptr_status_t::TptrOk
+    match run_on_device(dev, |d| d.launch_kernel(&k, &c, &[])) {
+        Ok(handle) => {
+            unsafe { *out = Box::into_raw(Box::new(tptr_kernel_handle_t { inner: handle })) };
+            tptr_status_t::TptrOk
+        }
+        Err(status) => status,
+    }
 }
 
 #[no_mangle]
@@ -333,14 +379,14 @@ pub extern "C" fn tptr_kernel_handle_is_complete(handle: *mut tptr_kernel_handle
     if handle.is_null() {
         return false;
     }
-    unsafe { (*handle).inner.is_complete() }
+    let h = unsafe { &(*handle).inner };
+    catch_panic(|| h.is_complete()).unwrap_or(false)
 }
 
 #[no_mangle]
 pub extern "C" fn tptr_device_synchronize(dev: *mut tptr_device_t) {
-    if !dev.is_null() {
-        unsafe { (*dev).inner.lock().unwrap().synchronize() };
-    }
+    // Errors are reported via tptr_last_error; the void signature is kept for ABI stability.
+    let _ = run_on_device(dev, |d| d.synchronize());
 }
 
 /// Returns the last error message for the calling thread, or NULL if none.
@@ -382,4 +428,41 @@ pub extern "C" fn tptr_version_minor() -> u32 {
 #[no_mangle]
 pub extern "C" fn tptr_version_patch() -> u32 {
     env!("CARGO_PKG_VERSION_PATCH").parse().unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn new_sim_device() -> *mut tptr_device_t {
+        let mut dev: *mut tptr_device_t = std::ptr::null_mut();
+        let st = tptr_device_create(0, 1 << 30, &mut dev);
+        assert!(matches!(st, tptr_status_t::TptrOk));
+        dev
+    }
+
+    #[test]
+    fn null_device_is_rejected_not_dereferenced() {
+        assert_eq!(tptr_device_is_real(std::ptr::null_mut()), 0);
+        tptr_device_synchronize(std::ptr::null_mut());
+        let mut out: *mut tptr_memory_t = std::ptr::null_mut();
+        let st = tptr_device_allocate(std::ptr::null_mut(), 16, 0, 0, &mut out);
+        assert!(matches!(st, tptr_status_t::ErrorNullPointer));
+    }
+
+    #[test]
+    fn panic_inside_device_call_becomes_error_and_device_recovers() {
+        let dev = new_sim_device();
+        // Panic while holding the device lock: this poisons the mutex.
+        let poisoned: Result<(), tptr_status_t> = run_on_device(dev, |_| panic!("boom"));
+        assert!(matches!(poisoned, Err(tptr_status_t::ErrorGeneric)));
+
+        // The poisoned device must still answer instead of aborting the process.
+        let mut out: *mut tptr_memory_t = std::ptr::null_mut();
+        let st = tptr_device_allocate(dev, 64, 0, 0, &mut out);
+        assert!(matches!(st, tptr_status_t::TptrOk));
+        assert!(!out.is_null());
+        assert_eq!(tptr_device_free(dev, out), tptr_status_t::TptrOk);
+        tptr_device_destroy(dev);
+    }
 }

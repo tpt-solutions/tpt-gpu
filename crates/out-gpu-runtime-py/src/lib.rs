@@ -86,7 +86,7 @@ impl PyDevice {
         };
         self.inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(|p| p.into_inner())
             .allocate(size, MemoryRegion::Global, mt, acc)
             .map(PyMemoryAllocation::new)
             .map_err(map_err)
@@ -100,7 +100,7 @@ impl PyDevice {
     ) -> PyResult<()> {
         self.inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(|p| p.into_inner())
             .memcpy_htod(&dst.inner, &src, size, dst_offset.unwrap_or(0))
             .map_err(map_err)
     }
@@ -113,7 +113,7 @@ impl PyDevice {
         let mut buf = vec![0u8; size as usize];
         self.inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(|p| p.into_inner())
             .memcpy_dtoh(&mut buf, &src.inner, size, src_offset.unwrap_or(0))
             .map_err(map_err)?;
         Ok(buf)
@@ -124,24 +124,37 @@ impl PyDevice {
             "low" => QueuePriority::Low,
             _ => QueuePriority::Normal,
         };
-        let handle = self.inner.lock().unwrap().create_queue(pri, 1024);
+        let handle = self
+            .inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .create_queue(pri, 1024);
         Ok(PyQueue { handle })
     }
     fn create_kernel(&self, name: &str) -> PyKernel {
         PyKernel {
-            inner: self.inner.lock().unwrap().create_kernel(name),
+            inner: self
+                .inner
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .create_kernel(name),
         }
     }
     fn load_module(&self, tptir_text: &str) -> PyResult<PyKernel> {
         self.inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(|p| p.into_inner())
             .load_module(tptir_text)
             .map(|k| PyKernel { inner: k })
             .map_err(map_err)
     }
     fn info(&self) -> std::collections::HashMap<String, String> {
-        let p = self.inner.lock().unwrap().properties().clone();
+        let p = self
+            .inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .properties()
+            .clone();
         let mut m = std::collections::HashMap::new();
         m.insert("name".into(), p.name.clone());
         m.insert("total_memory".into(), p.total_memory.to_string());
@@ -149,7 +162,10 @@ impl PyDevice {
         m
     }
     fn synchronize(&self) {
-        self.inner.lock().unwrap().synchronize();
+        self.inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .synchronize();
     }
 }
 
@@ -222,7 +238,7 @@ impl PyKernel {
         let handle = device
             .inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(|p| p.into_inner())
             .launch_kernel(&self.inner, &config.inner, &args);
         PyKernelHandle { inner: handle }
     }
