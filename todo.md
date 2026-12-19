@@ -584,3 +584,61 @@
   - `test_roundtrip_gpu_llama3_gguf` — materializes a real GGUF fixture (Llama-3, 4096/8192/32-head), parses it, lowers via `gguf_to_tptir`, and asserts the full TPTIR → TPT-UIR → TPTIR round-trip is lossless
 - [x] `test_uir_serialization_roundtrip()`: TPT-UIR region survives `tpt-uir-serde` postcard serialize → deserialize (`Eq`)
 - [x] `cargo test -p tpt-gpu-uir-adapter` — 8 passed (incl. `test_write_and_read_tptuir_file`); `cargo clippy -p tpt-gpu-uir-adapter --all-targets -- -D warnings` — clean. `cargo test -p tpt-gpu-kernelgen` (incl. `tests/emit_tptuir.rs`) and `cargo test -p tpt-gpu-runtime --test load_module_tptuir` — both green; clippy on those targets clean.
+
+---
+
+## Phase 17: Platform review follow-ups (2026-12-19)
+
+Source: platform review plan. Findings come from code reading only; confirm each with a build/test before closing.
+
+### Week 1 — trust and safety
+- [ ] B1: Decide on the uncommitted deletions of `CODE_OF_CONDUCT.md`, `SECURITY.md`, and `todo 1260627/1260718/1260802.md`; restore or move community-health files to `.github/`; commit `history/` deliberately
+- [x] B2: Harden `crates/tpt-gpu-serve/src/server.rs` — fix `split_off(sep+4)` panic, cap header (~16 KB) and body (~1–4 MB) with 413/431, socket timeouts, bounded worker pool, optional `--api-key`, refuse non-loopback `--host` without a key, parse headers as bytes (lossy-UTF-8 index mismatch), add 413/431 to `status_text`; tests for oversized header, oversized `Content-Length`, malformed request
+- [x] B3: C FFI guard helper `with_dev` in `out-gpu-runtime-c/src/lib.rs` (null check, poisoned-mutex recovery, `catch_unwind` → error status); convert PyO3 `.unwrap()`s in `out-gpu-runtime-py/src/lib.rs` to `PyErr`; poisoned-mutex test
+- [x] B4: Label `tpt-gpu-bench` rows `source: simulated|measured`, add SIMULATED banner, gate `scoreboard.yml`/`BENCHMARKS.md` against sim data; time the real CPU fallback instead of the FLOP formula
+- [x] B7: Update `CLAUDE.md` crate count/tables (24 crates incl. `tpt-gpu-serve`, `tpt-gpu-uir-adapter`); use `--workspace` in `ci.yml`; add CI check for crate-count/doc drift
+
+### Bugs and risks (later)
+- [ ] B5: Wire `out-gpu-dispatch` `hardware_gemm`/conv2d to `tpt-gpu-runtime`, or document as inert / remove from workspace
+- [ ] B6: Make Rust `compile_native` the default over the `ffi_stubs.cpp` passthrough; surface `is_stub()` in `tpt-gpu-doctor` and `--version`; test that fails if stub is active in release
+- [x] B8: Add `Device::new_rocm`/`new_metal` returning a clear "unsupported" error; add opt-in/self-hosted GPU CI job
+
+### Week 2 — adoption
+- [~] Ship a real `tpt` bin alias — `tpt` bin alias already existed (`src/bin/tpt.rs`); completions and `tpt --help` listing still open + shell completions; `tpt --help` lists doctor/serve/bench
+- [ ] Top-level `examples/` (hello-tensor, gemm-vs-cpu, llm-chat-local, pytorch-drop-in, custom-kernel, autotune-a-kernel), each with README + expected output
+- [ ] `tools/run-examples` script wired into CI so examples never rot
+- [ ] README quickstart restructure: three paths (no GPU / NVIDIA / serve a model)
+- [ ] Docker image `ghcr.io/tpt-solutions/tpt-gpu` (CPU + CUDA variants)
+- [ ] Codespaces badge + prebuild; `cargo generate`/GitHub template repo
+- [ ] Prebuilt release binaries, `cargo binstall` metadata, one-line installer
+- [ ] Migration guides: from CUDA C, from Triton, from PyTorch custom ops
+
+### Week 3 — features
+- [ ] `tpt test` (`@test` blocks on CPU fallback), `tpt bench`, `tpt build --emit tptir`, `tpt add`
+- [ ] `tpt new --template <kernel|library|inference-server|pytorch-extension|benchmark-suite>`
+- [ ] `tpt-gpu-serve`: `/health`, `/metrics` (Prometheus), `/v1/embeddings`, request queue/continuous batching, graceful shutdown
+- [ ] Sampling: top-p, repetition penalty, stop sequences, grammar/JSON-constrained decoding
+- [ ] Python wheels via `maturin` (`pip install tptr` without Rust)
+- [ ] Windows/macOS test jobs in CI
+
+### Automation / DX
+- [ ] Merge `tpt-gpu-doctor` and the CLI doctor checks (`tpt-gpu-script-cli/src/lib.rs:517-700`); report stub state and sim-vs-real device
+- [ ] `release-plz`/`cargo-release` to generate versions and the 24 per-crate changelogs
+- [ ] CI: `cargo-nextest`, `cargo-llvm-cov`, `cargo-semver-checks`, MSRV pin, docs link checker
+- [ ] Nightly `cargo-fuzz` for lexer/parser and GGUF importer
+- [ ] `TPTR-E0xx` error codes link to docs anchors
+- [ ] Add `.gitattributes` (`* text=auto`); archive or delete `history/` and old `todo *.md`
+
+### Innovation backlog
+- [ ] Roofline analyser (`tpt-gpu-bench --roofline`) + LSP inlay hint using `@complexity`
+- [ ] Self-verifying kernels: auto-generated differential property tests from `@constraint`
+- [ ] Shared, versioned tuning-profile database keyed by device fingerprint
+- [ ] `tpt run hf:org/model` one-command download → import → serve
+- [ ] Playground shareable links + "open in playground" doc badges
+- [ ] Cost/energy estimator in model optimizer
+- [ ] Vendor-cert badges in README
+
+### Phase 17 — status note (implementation pass)
+- Done in code, each with tests: B2 (serve header/body caps, timeouts, connection cap, optional bearer key, non-loopback refusal, `/health`), B3 (`run_on_device` guard in the C ABI, poisoned-lock recovery in PyO3), B4 (`timing_source` field; simulated reports excluded from scoreboard and refused by `--contribute`), B7 (CI `--workspace` plus crate-count drift check; CLAUDE.md corrected to 24 crates), B8 (`Device::new_rocm`/`new_metal` return explicit errors).
+- Open, found during verification: `crates/tpt-gpu-kernelgen/tests/emit_tptuir.rs` locates its CLI binary relative to the test executable, which fails under this workspace's target layout. Fails before and after this change; needs a `CARGO_BIN_EXE_*`-based fix.
+- Still open: B1 (needs a decision on the deleted community files), B5, B6, and everything in Weeks 2–3, the automation list, and the innovation backlog. Several require external accounts or hardware (Docker registry, Marketplace publish, ROCm/Metal and GPU CI runners).
