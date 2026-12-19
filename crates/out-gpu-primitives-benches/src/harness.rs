@@ -155,7 +155,7 @@ impl BenchResult {
             avg_bandwidth_gbps,
             baseline_time_ms: None,
             efficiency_pct: None,
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
         }
     }
     pub fn with_baseline(mut self, baseline_time_ms: f64) -> Self {

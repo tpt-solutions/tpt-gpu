@@ -213,10 +213,7 @@ pub fn generate_attention_milestone_report(results: &[AttentionOptResult], targe
         "**Target:** {:.0}% FlashAttention v2 efficiency\n",
         target
     ));
-    out.push_str(&format!(
-        "**Date:** {}\n\n",
-        chrono::Utc::now().to_rfc3339()
-    ));
+    out.push_str(&format!("**Date:** {}\n\n", jiff::Timestamp::now()));
     let total = results.len();
     let passing = results.iter().filter(|r| r.meets_target).count();
     let avg_eff = if total > 0 {
@@ -267,7 +264,7 @@ pub fn generate_attention_milestone_json(
     serde_json::json!({
         "milestone": "attention_90pct_flash_attn_v2",
         "target_efficiency_pct": target,
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
         "summary": {
             "total_problem_sizes": total,
             "passing": passing,

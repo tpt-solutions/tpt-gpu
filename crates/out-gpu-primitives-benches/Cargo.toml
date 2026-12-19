@@ -15,7 +15,7 @@ serde_json = { workspace = true }
 log = { workspace = true }
 env_logger = "0.11"
 clap = { workspace = true }
-chrono = { version = "0.4", features = ["serde"] }
+jiff = "1"
 rand = "0.10"
 
 [features]

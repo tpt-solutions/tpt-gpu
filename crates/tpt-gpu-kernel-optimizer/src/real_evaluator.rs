@@ -281,10 +281,7 @@ pub fn generate_milestone_report(results: &[GemmOptResult], target: f64) -> Stri
     let mut out = String::new();
     out.push_str("# GEMM ≥ 90% cuBLAS Efficiency Milestone Report\n\n");
     out.push_str(&format!("**Target:** {:.0}% cuBLAS efficiency\n", target));
-    out.push_str(&format!(
-        "**Date:** {}\n\n",
-        chrono::Utc::now().to_rfc3339()
-    ));
+    out.push_str(&format!("**Date:** {}\n\n", jiff::Timestamp::now()));
 
     let total = results.len();
     let passing = results.iter().filter(|r| r.meets_target).count();
@@ -357,7 +354,7 @@ pub fn generate_milestone_json(results: &[GemmOptResult], target: f64) -> serde_
     serde_json::json!({
         "milestone": "gemm_90pct_cublas",
         "target_efficiency_pct": target,
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
         "summary": {
             "total_problem_sizes": total,
             "passing": passing,
@@ -637,10 +634,7 @@ pub fn generate_attention_milestone_report(results: &[AttentionOptResult], targe
         "**Target:** {:.0}% FlashAttention v2 efficiency\n",
         target
     ));
-    out.push_str(&format!(
-        "**Date:** {}\n\n",
-        chrono::Utc::now().to_rfc3339()
-    ));
+    out.push_str(&format!("**Date:** {}\n\n", jiff::Timestamp::now()));
 
     let total = results.len();
     let passing = results.iter().filter(|r| r.meets_target).count();
@@ -716,7 +710,7 @@ pub fn generate_attention_milestone_json(
     serde_json::json!({
         "milestone": "attention_90pct_flashattention2",
         "target_efficiency_pct": target,
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
         "summary": {
             "total_problem_sizes": total,
             "passing": passing,

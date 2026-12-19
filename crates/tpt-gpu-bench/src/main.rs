@@ -228,7 +228,7 @@ fn main() -> Result<()> {
 
     // Write results
     std::fs::create_dir_all(&cli.output)?;
-    let ts = chrono::Utc::now().format("%Y%m%dT%H%M%S");
+    let ts = jiff::Timestamp::now().strftime("%Y%m%dT%H%M%S").to_string();
     // CPU results must not carry a GPU profile key in their file name.
     let key = if cli.cpu {
         "cpu-reference".to_string()

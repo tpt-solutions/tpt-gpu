@@ -209,10 +209,7 @@ pub fn generate_normalization_milestone_report(
     let mut out = String::new();
     out.push_str("# Normalization >= 90% cuDNN Efficiency Milestone Report\n\n");
     out.push_str(&format!("**Target:** {:.0}% cuDNN efficiency\n", target));
-    out.push_str(&format!(
-        "**Date:** {}\n\n",
-        chrono::Utc::now().to_rfc3339()
-    ));
+    out.push_str(&format!("**Date:** {}\n\n", jiff::Timestamp::now()));
     let total = results.len();
     let passing = results.iter().filter(|r| r.meets_target).count();
     let avg_eff = if total > 0 {
@@ -253,7 +250,7 @@ pub fn generate_normalization_milestone_json(
     serde_json::json!({
         "milestone": "normalization_90pct_cudnn",
         "target_efficiency_pct": target,
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
         "summary": {
             "total_problem_sizes": total,
             "passing": passing,

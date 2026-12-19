@@ -1,4 +1,3 @@
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -141,7 +140,7 @@ impl BenchReport {
             .collect();
 
         BenchReport {
-            timestamp: Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             gpu_model: gpu_model.to_string(),
             user_label: user_label.map(str::to_string),
             // Every run currently comes from `simulate_kernel`; update this when a

@@ -24,5 +24,5 @@ tpt-gpu-shared = { path = "../tpt-gpu-shared", version = "0.1.0" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 clap = { workspace = true }
-chrono = { workspace = true }
+jiff = "1"
 anyhow = { workspace = true }

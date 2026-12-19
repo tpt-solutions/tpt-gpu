@@ -358,10 +358,7 @@ pub fn generate_beat_cublas_report(results: &[FusedGemmOptResult]) -> String {
     let wins: Vec<_> = results.iter().filter(|r| r.beats_cublas).collect();
 
     out.push_str("# GEMM > cuBLAS Milestone — AI-Guided Fusion\n\n");
-    out.push_str(&format!(
-        "**Date:** {}\n\n",
-        chrono::Utc::now().to_rfc3339()
-    ));
+    out.push_str(&format!("**Date:** {}\n\n", jiff::Timestamp::now()));
     out.push_str("**Methodology:** Fused GEMM+bias+activation (single kernel) vs cuBLAS GEMM\n");
     out.push_str("+ separate bias kernel + separate activation kernel.  Efficiency > 100%\n");
     out.push_str("means the TPT fused kernel completes the full computation faster than\n");
@@ -446,7 +443,7 @@ pub fn generate_beat_cublas_json(results: &[FusedGemmOptResult]) -> serde_json::
     let wins = results.iter().filter(|r| r.beats_cublas).count();
     serde_json::json!({
         "milestone": "gemm_beats_cublas_fused",
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
         "methodology": "fused_gemm_vs_cublas_pipeline",
         "summary": {
             "total": results.len(),

@@ -122,7 +122,7 @@ impl BenchReport {
             metadata: ReportMetadata {
                 title: "TPT Primitives Benchmark Report".to_string(),
                 version: env!("CARGO_PKG_VERSION").to_string(),
-                timestamp: chrono::Utc::now().to_rfc3339(),
+                timestamp: jiff::Timestamp::now().to_string(),
                 device_info: None,
                 backend_info: "tptir".to_string(),
                 quick_mode: quick,

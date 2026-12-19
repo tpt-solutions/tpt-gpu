@@ -3,7 +3,6 @@
 //! Runs compatibility, performance, and correctness tests for vendor backends.
 
 use anyhow::{Context, Result};
-use chrono::Utc;
 use clap::{Parser, Subcommand};
 use log::{info, warn};
 use serde::{Deserialize, Serialize};
@@ -308,7 +307,7 @@ fn run_certification(
     info!("Certification report saved to: {:?}", report_path);
 
     // Update vendor profile with certification date
-    vendor_profile.certification_date = Some(Utc::now().to_rfc3339());
+    vendor_profile.certification_date = Some(jiff::Timestamp::now().to_string());
     let profile_path = output.join(format!("{}_profile.json", vendor));
     vendor_profile.save(&profile_path)?;
     info!("Vendor profile saved to: {:?}", profile_path);

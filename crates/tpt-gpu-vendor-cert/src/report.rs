@@ -1,7 +1,6 @@
 //! Certification report generation
 
 use anyhow::Result;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use crate::tests::TestResults;
@@ -129,7 +128,7 @@ pub fn generate_report(
         gpu_model: profile.gpu_model.clone(),
         certification_tier: profile.certification_tier,
         certification_date: profile.certification_date.clone().unwrap_or_default(),
-        report_date: Utc::now().to_rfc3339(),
+        report_date: jiff::Timestamp::now().to_string(),
         passed,
         compatibility: compat_summary,
         correctness: correct_summary,

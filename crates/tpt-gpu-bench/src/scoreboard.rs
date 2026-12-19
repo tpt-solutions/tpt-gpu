@@ -288,7 +288,9 @@ const MARKER_END: &str = "<!-- SCOREBOARD:END -->";
 ///
 /// Returns `true` when the file was actually changed.
 pub fn update_benchmarks_md(path: &Path, scorecards: &[GpuScorecard]) -> Result<bool> {
-    let updated_at = chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string();
+    let updated_at = jiff::Timestamp::now()
+        .strftime("%Y-%m-%d %H:%M UTC")
+        .to_string();
     let body = render_scoreboard(scorecards, &updated_at);
     let block = format!("{}\n{}{}\n", MARKER_START, body, MARKER_END);
 
