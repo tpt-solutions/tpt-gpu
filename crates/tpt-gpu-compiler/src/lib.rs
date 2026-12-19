@@ -1,5 +1,6 @@
 pub mod bench;
 pub mod dispatch;
+#[cfg(feature = "ffi")]
 pub mod ffi;
 pub mod fusion;
 pub mod ir;

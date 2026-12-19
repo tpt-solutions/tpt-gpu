@@ -252,16 +252,33 @@ mod stub {
         }
     }
 
-    /// In stub mode, compilation is a no-op: the source is returned as-is.
-    /// This allows the parameterized substitution logic to be exercised in
-    /// tests without a real compiler.
-    pub fn compile_kernel(source: &str, _target: i32) -> TptpResult<String> {
-        Ok(source.to_owned())
+    /// Without the TPTIR C library there is no working compiler, so this fails
+    /// loudly. It used to return the source unchanged, which let kernels look
+    /// compiled when they were not (todo.md Phase 17, B6). The Rust fallback in
+    /// `tpt_gpu_compiler::compile_native` cannot be used here yet: its parser
+    /// does not read TPTIR operations (see todo.md, "TPTIR operation parser").
+    pub fn compile_kernel(_source: &str, _target: i32) -> TptpResult<String> {
+        Err(crate::error::TptpError::CompilationError {
+            message: "TPTIR compiler unavailable: built without the `tptir-backend` feature \
+                      and the native Rust parser does not yet read TPTIR operations"
+                .to_string(),
+            kernel_name: None,
+        })
     }
 
     pub fn get_tptir_version() -> String {
-        "0.1.0-stub".to_string()
+        format!("{}-no-backend", env!("CARGO_PKG_VERSION"))
     }
+
+    /// Which compiler implementation is active: `"none"` without the feature.
+    pub fn backend_name() -> &'static str {
+        "none"
+    }
+}
+
+#[cfg(feature = "tptir-backend")]
+pub fn backend_name() -> &'static str {
+    "tptir-c"
 }
 
 // ---------------------------------------------------------------------------
@@ -295,9 +312,12 @@ mod tests {
     }
 
     #[test]
-    fn test_compile_stub_roundtrip() {
-        let source = "module { }";
-        let result = compile_kernel(source, 0);
-        assert!(result.is_ok());
+    #[cfg(not(feature = "tptir-backend"))]
+    fn test_compile_fails_loudly_without_backend() {
+        // Regression for todo.md Phase 17 (B6): the old passthrough made kernels
+        // look compiled. Without the backend, compilation must return an error.
+        let result = compile_kernel("module { }", 0);
+        assert!(result.is_err());
+        assert_eq!(backend_name(), "none");
     }
 }

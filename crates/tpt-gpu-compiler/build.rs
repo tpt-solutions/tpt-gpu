@@ -9,6 +9,13 @@
 //! fallback translation unit call from [`crate::ffi`].
 
 fn main() {
+    // The C++ passthrough is only needed by the `ffi` feature. The default
+    // build uses the native Rust compiler, so do not compile it (todo.md
+    // Phase 17, B6).
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_FFI");
+    if std::env::var_os("CARGO_FEATURE_FFI").is_none() {
+        return;
+    }
     // The Rust `ffi` module declares `extern "C"` symbols
     // `tptir_init`, `tptir_shutdown`, `tptir_get_version`, `tptir_compile`,
     // `tptir_string_free`. Compile the bundled passthrough stubs so the

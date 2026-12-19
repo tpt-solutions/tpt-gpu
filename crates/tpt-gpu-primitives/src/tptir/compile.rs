@@ -167,19 +167,23 @@ mod tests {
     fn test_parameterized_substitution() {
         let template = "tile_m={{TILE_M}} tile_k={{TILE_K}} vec={{VEC_WIDTH}}";
         let compiler = TptirCompiler::new().unwrap();
-        // compile_parameterized substitutes then compiles; the FFI stub returns a
-        // non-empty string, so we just verify substitution happened correctly by
-        // inspecting the substituted string before the compile step.
+        // compile_parameterized substitutes then compiles. Check the substitution
+        // on its own first, then the compile result.
         let mut source = template.to_owned();
         for (k, v) in &[("TILE_M", "128"), ("TILE_K", "32"), ("VEC_WIDTH", "8")] {
             source = source.replace(&format!("{{{{{}}}}}", k), v);
         }
         assert_eq!(source, "tile_m=128 tile_k=32 vec=8");
-        // Also verify compile_parameterized runs without error.
+        // Without the TPTIR backend, compilation must fail loudly instead of
+        // returning the substituted text as if it were compiled (todo.md
+        // Phase 17, B6).
         let result = compiler.compile_parameterized(
             template,
             &[("TILE_M", "64"), ("TILE_K", "16"), ("VEC_WIDTH", "4")],
         );
-        assert!(result.is_ok());
+        #[cfg(not(feature = "tptir-backend"))]
+        assert!(result.is_err());
+        #[cfg(feature = "tptir-backend")]
+        let _ = result;
     }
 }
