@@ -3,8 +3,9 @@
 #
 #   tools/run-examples.sh            # run all CI examples
 #
-# Examples that need a model, a GPU, or Python packages are documented in
-# examples/README.md and are not run here.
+# Examples that need a model download, a GPU, or extra Python packages are
+# documented in examples/README.md and are not run here. llm-chat-local runs
+# on a generated fixture with the Python standard library only.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -36,6 +37,41 @@ out=$(cargo run -q -p tpt-gpu-bench -- \
     --config examples/gemm-vs-cpu/bench.toml --roofline --peak-tflops 20 --peak-gbps 900)
 echo "$out"
 grep -q "gemm_128x128x128" <<<"$out" || { echo "FAIL gemm-vs-cpu (roofline)"; fail=1; }
+
+note "llm-chat-local: serve a fixture model and chat with it"
+# Python is needed for the stdlib-only fixture writer and chat client.
+PY=""
+for cand in "${PYTHON:-}" python3 python; do
+    [ -n "$cand" ] || continue
+    if "$cand" -c 'import sys' >/dev/null 2>&1; then PY=$cand; break; fi
+done
+if [ -z "$PY" ]; then
+    echo "FAIL llm-chat-local (no working python; set PYTHON=...)"; fail=1
+else
+    cargo build -q -p tpt-gpu-serve
+    serve_bin=target/debug/tpt-serve
+    [ -f "$serve_bin.exe" ] && serve_bin="$serve_bin.exe"
+    chat_dir=$(mktemp -d)
+    port=18080
+    "$PY" examples/llm-chat-local/make_fixture.py "$chat_dir/tiny.gguf" >/dev/null
+    "$serve_bin" --model "$chat_dir/tiny.gguf" --port "$port" >"$chat_dir/serve.log" 2>&1 &
+    serve_pid=$!
+    trap 'kill "$serve_pid" 2>/dev/null || true' EXIT
+    ready=0
+    for _ in $(seq 1 60); do
+        if curl -fs "http://127.0.0.1:$port/health" >/dev/null 2>&1; then ready=1; break; fi
+        sleep 1
+    done
+    if [ "$ready" -ne 1 ]; then
+        echo "FAIL llm-chat-local (server did not become healthy)"; cat "$chat_dir/serve.log"; fail=1
+    elif reply=$("$PY" examples/llm-chat-local/chat.py --url "http://127.0.0.1:$port" --message "hello"); then
+        echo "reply: $reply"
+    else
+        echo "FAIL llm-chat-local (no reply)"; cat "$chat_dir/serve.log"; fail=1
+    fi
+    kill "$serve_pid" 2>/dev/null || true
+    trap - EXIT
+fi
 
 if [ "$fail" -ne 0 ]; then
     echo; echo "examples: FAILED"; exit 1

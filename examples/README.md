@@ -9,6 +9,7 @@ on every push. CI checks their output, so they stay correct.
 | [hello-tensor](hello-tensor/README.md) | TPT Script basics and `@test` functions | nothing | **CI** |
 | [custom-kernel](custom-kernel/README.md) | a fused kernel whose behaviour is pinned by tests | nothing | **CI** |
 | [gemm-vs-cpu](gemm-vs-cpu/README.md) | measured CPU reference GEMM and roofline analysis | nothing | **CI** |
+| [llm-chat-local](llm-chat-local/README.md) | serve a fixture model with `tpt-serve` and chat with it over the OpenAI API | Python 3 (stdlib only) | **CI** (fixture has no weights) |
 
 Run all CI examples:
 
@@ -34,8 +35,6 @@ curl http://127.0.0.1:8080/v1/chat/completions -H 'content-type: application/jso
 
 These are planned, not implemented. They are listed so nobody assumes they exist.
 
-- **llm-chat-local**: a chat client for `tpt-serve` in Python. Blocked on a
-  model file in CI.
 - **pytorch-drop-in**: swap a `matmul` for `tptr`. Blocked on a working compiled
   backend for the Python package, and on PyTorch in CI.
 - **autotune-a-kernel**: an end-to-end run of `tpt-gpu-kernel-optimizer`. Needs
