@@ -143,54 +143,98 @@ fn parse_module_name(text: &str) -> Option<String> {
     None
 }
 
-/// A single parsed TPTIR operation relevant to the simulated interpreter.
-struct ParsedOp {
-    kind: String,
-    /// Source buffer argument index (for `max`/`load`).
-    src: [Option<u32>; 1],
-    /// Destination buffer argument index (for `store`).
-    dst: Option<u32>,
+/// A parsed TPTIR function: its argument names (in signature order) and its
+/// body operations (in source order). Used by the simulated interpreter.
+struct TptirBody {
+    args: Vec<String>,
+    ops: Vec<TptirOp>,
 }
 
-/// Parse the `tptir.<op>` operations from a TPTIR module body. Buffer
-/// operands are decoded from `%in`/`%out` SSA names into argument indices so
-/// the interpreter can resolve them against the kernel's pointer arguments.
-fn parse_tptir_ops(text: &str) -> Vec<ParsedOp> {
+/// One `[%result = ]tptir.<kind>(%operand, ...)` line. SSA names are stored
+/// without the leading `%`.
+struct TptirOp {
+    result: Option<String>,
+    kind: String,
+    operands: Vec<String>,
+}
+
+/// Parse the function signature and body operations of a TPTIR module.
+/// Block labels, `module {}` wrappers and other non-op lines are skipped.
+fn parse_tptir_body(text: &str) -> Result<TptirBody, String> {
+    let mut args = Vec::new();
     let mut ops = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        // Match `tptir.<op>(%a, %b)` style operation lines.
-        let op = match line.find("tptir.") {
-            Some(i) => &line[i + "tptir.".len()..],
-            None => continue,
-        };
-        let kind_end = op
-            .find(|c: char| c == '(' || c.is_whitespace())
-            .unwrap_or(op.len());
-        let kind = op[..kind_end].to_string();
-        // Extract first operand as `%name` -> argument index.
-        let mut src: [Option<u32>; 1] = [None];
-        let mut dst: Option<u32> = None;
-        let operand_part = op[kind_end..].trim_start_matches('(').trim_end_matches(')');
-        let operands: Vec<&str> = operand_part.split(',').map(|s| s.trim()).collect();
-        for (i, o) in operands.iter().enumerate() {
-            if let Some(arg) = o.strip_prefix('%') {
-                let idx = arg
-                    .find(|c: char| c.is_whitespace() || c == ':')
-                    .map(|e| &arg[..e])
-                    .unwrap_or(arg);
-                if let Ok(n) = idx.trim_start_matches("arg").parse::<u32>() {
-                    if kind == "store" && i == 1 {
-                        dst = Some(n);
-                    } else {
-                        src[0] = Some(n);
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with("func.func") {
+            let open = line
+                .find('(')
+                .ok_or_else(|| "malformed func.func signature".to_string())?;
+            let close = line[open..]
+                .find(')')
+                .map(|i| open + i)
+                .ok_or_else(|| "malformed func.func signature".to_string())?;
+            for part in line[open + 1..close].split(',') {
+                if let Some(name) = part
+                    .split(':')
+                    .next()
+                    .and_then(|s| s.trim().strip_prefix('%'))
+                {
+                    if !name.is_empty() {
+                        args.push(name.to_string());
                     }
                 }
             }
+            continue;
         }
-        ops.push(ParsedOp { kind, src, dst });
+        let (result, body) = match line.split_once('=') {
+            Some((lhs, rhs)) if lhs.trim().starts_with('%') => {
+                (Some(lhs.trim()[1..].to_string()), rhs.trim())
+            }
+            _ => (None, line),
+        };
+        let rest = match body.strip_prefix("tptir.") {
+            Some(r) => r,
+            None => continue,
+        };
+        let kind_end = rest
+            .find(|c: char| c == '(' || c.is_whitespace())
+            .unwrap_or(rest.len());
+        let kind = rest[..kind_end].to_string();
+        let after = &rest[kind_end..];
+        let operands = match after.find('(') {
+            Some(open) => {
+                let inner = &after[open + 1..];
+                let inner = inner.split(')').next().unwrap_or("");
+                inner
+                    .split(',')
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| {
+                        s.strip_prefix('%').map(|n| n.to_string()).ok_or_else(|| {
+                            format!("operand `{s}` of tptir.{kind} is not an SSA name")
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            }
+            None => Vec::new(),
+        };
+        ops.push(TptirOp {
+            result,
+            kind,
+            operands,
+        });
     }
-    ops
+    Ok(TptirBody { args, ops })
+}
+
+/// Elementwise binary op with scalar broadcasting (a length-1 operand).
+fn elementwise(a: &[f32], b: &[f32], f: impl Fn(f32, f32) -> f32) -> Result<Vec<f32>, String> {
+    match (a.len(), b.len()) {
+        (x, y) if x == y => Ok(a.iter().zip(b).map(|(p, q)| f(*p, *q)).collect()),
+        (1, _) => Ok(b.iter().map(|q| f(a[0], *q)).collect()),
+        (_, 1) => Ok(a.iter().map(|p| f(*p, b[0])).collect()),
+        (x, y) => Err(format!("elementwise operand length mismatch: {x} vs {y}")),
+    }
 }
 
 impl std::fmt::Debug for Device {
@@ -591,72 +635,111 @@ impl Device {
             })
             .collect();
 
-        // The compiler's `tptisa` target echoes the parsed region; for a
-        // meaningful execution we parse the *source* ops directly.
-        let ops = parse_tptir_ops(&module.source);
-        if ops.is_empty() {
-            return Err(TptrError::new(
-                ErrorCode::InvalidKernel,
-                "loaded module has no executable operations",
-            ));
+        let invalid = |msg: String| TptrError::new(ErrorCode::InvalidKernel, msg);
+        let body = parse_tptir_body(&module.source).map_err(invalid)?;
+        if body.ops.is_empty() {
+            return Err(invalid("loaded module has no executable operations".into()));
+        }
+        if pointers.len() < body.args.len() {
+            return Err(invalid(format!(
+                "kernel expects {} buffer arguments, got {}",
+                body.args.len(),
+                pointers.len()
+            )));
         }
 
-        // Lock every referenced buffer once. Arguments map to %in/%out by
-        // their position in the `func.func` signature (and in `args`).
-        let mut locked: Vec<Option<MutexGuard<'_, Vec<u8>>>> =
-            pointers.iter().map(|p| self.arena.get(*p).ok()).collect();
-        let mut cur_max: Option<f32> = None;
+        // Arguments bind to `%name`s by position in the `func.func` signature.
+        let buffers: std::collections::HashMap<&str, u64> = body
+            .args
+            .iter()
+            .map(|s| s.as_str())
+            .zip(pointers.iter().copied())
+            .collect();
+        // SSA values produced by ops in this run. Buffers are never values;
+        // `load` copies a buffer into a value and `store` writes one back.
+        let mut values: std::collections::HashMap<String, Vec<f32>> =
+            std::collections::HashMap::new();
 
-        for op in &ops {
-            match op.kind.as_str() {
-                "max" => {
-                    // reduce_max over the most recently loaded buffer.
-                    let idx = op.src[0].unwrap_or(0) as usize;
-                    let guard = locked.get_mut(idx).and_then(|g| g.take()).ok_or_else(|| {
-                        TptrError::new(
-                            ErrorCode::InvalidAddress,
-                            "reduce_max: input buffer unavailable",
-                        )
-                    })?;
-                    let elems = guard.len() / 4;
-                    let mut m = f32::NEG_INFINITY;
-                    for i in 0..elems {
-                        let off = i * 4;
-                        let v = f32::from_le_bytes([
-                            guard[off],
-                            guard[off + 1],
-                            guard[off + 2],
-                            guard[off + 3],
-                        ]);
-                        if v > m {
-                            m = v;
-                        }
-                    }
-                    cur_max = Some(m);
-                    // return the guard so the buffer stays locked for the session
-                    *locked.get_mut(idx).unwrap() = Some(guard);
-                }
+        for op in &body.ops {
+            let operand = |i: usize| -> TptrResult<&Vec<f32>> {
+                let name = op
+                    .operands
+                    .get(i)
+                    .ok_or_else(|| invalid(format!("tptir.{} is missing operand {i}", op.kind)))?;
+                values
+                    .get(name)
+                    .ok_or_else(|| invalid(format!("tptir.{} uses unknown value %{name}", op.kind)))
+            };
+            let buffer = |i: usize| -> TptrResult<u64> {
+                let name = op
+                    .operands
+                    .get(i)
+                    .ok_or_else(|| invalid(format!("tptir.{} is missing operand {i}", op.kind)))?;
+                buffers.get(name.as_str()).copied().ok_or_else(|| {
+                    invalid(format!("tptir.{} uses unbound buffer %{name}", op.kind))
+                })
+            };
+            let result = || -> TptrResult<&str> {
+                op.result
+                    .as_deref()
+                    .ok_or_else(|| invalid(format!("tptir.{} must produce a result", op.kind)))
+            };
+            let value: Option<Vec<f32>> = match op.kind.as_str() {
+                "return" => break,
+                "load" => Some(self.read_f32(buffer(0)?)?),
                 "store" => {
-                    let dst_idx = op.dst.unwrap_or(1) as usize;
-                    let mut guard =
-                        locked
-                            .get_mut(dst_idx)
-                            .and_then(|g| g.take())
-                            .ok_or_else(|| {
-                                TptrError::new(
-                                    ErrorCode::InvalidAddress,
-                                    "store: output buffer unavailable",
-                                )
-                            })?;
-                    if let Some(m) = cur_max {
-                        guard[..4].copy_from_slice(&m.to_le_bytes());
-                    }
-                    *locked.get_mut(dst_idx).unwrap() = Some(guard);
+                    let data = operand(0)?.clone();
+                    self.write_f32(buffer(1)?, &data)?;
+                    None
                 }
-                "return" | "load" | "constant" | "addf" | "mulf" => { /* no-op in simulated interp beyond tracking */
+                "addf" => {
+                    Some(elementwise(operand(0)?, operand(1)?, |a, b| a + b).map_err(invalid)?)
                 }
-                _ => { /* unknown op: ignore */ }
+                "mulf" => {
+                    Some(elementwise(operand(0)?, operand(1)?, |a, b| a * b).map_err(invalid)?)
+                }
+                "max" => {
+                    let m = operand(0)?
+                        .iter()
+                        .copied()
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    Some(vec![m])
+                }
+                other => {
+                    return Err(invalid(format!(
+                        "tptir.{other} is not supported by the simulated interpreter"
+                    )))
+                }
+            };
+            if let Some(v) = value {
+                let name = result()?.to_string();
+                values.insert(name, v);
             }
+        }
+        Ok(())
+    }
+
+    /// Read a device buffer as a vector of `f32` (trailing partial elements dropped).
+    fn read_f32(&self, ptr: u64) -> TptrResult<Vec<f32>> {
+        let guard = self.arena.get(ptr)?;
+        Ok((0..guard.len() / 4)
+            .map(|i| {
+                f32::from_le_bytes([
+                    guard[4 * i],
+                    guard[4 * i + 1],
+                    guard[4 * i + 2],
+                    guard[4 * i + 3],
+                ])
+            })
+            .collect())
+    }
+
+    /// Write `values` into a device buffer. Writes stop at the buffer's end.
+    fn write_f32(&self, ptr: u64, values: &[f32]) -> TptrResult<()> {
+        let mut guard = self.arena.get(ptr)?;
+        let n = values.len().min(guard.len() / 4);
+        for (i, v) in values.iter().take(n).enumerate() {
+            guard[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
         }
         Ok(())
     }
@@ -899,10 +982,46 @@ module {
         let handle = d.launch_kernel(&kernel, &config, &args);
         assert!(handle.is_complete());
 
-        // The simulated launch dispatches by kernel name, so the output value
-        // says nothing about this module's body. Only load and launch are
-        // checked here.
-        let _ = output;
+        // The simulated interpreter runs the module body, so the output must
+        // be the element-wise square of the input.
+        let mut out = [0u8; 32];
+        d.memcpy_dtoh(&mut out, &output, 32, 0).unwrap();
+        let got: Vec<f32> = (0..out.len() / 4)
+            .map(|i| {
+                f32::from_le_bytes([out[4 * i], out[4 * i + 1], out[4 * i + 2], out[4 * i + 3]])
+            })
+            .collect();
+        let expected: Vec<f32> = data.iter().map(|x| x * x).collect();
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn test_launch_with_missing_buffer_argument_fails() {
+        let module = r#"
+module {
+  func.func @square(%in: memref<*xf32>, %out: memref<*xf32>) attributes {tptir.kernel} {
+    ^entry:
+      %v = tptir.load(%in)
+      tptir.store(%v, %out)
+      tptir.return
+  }
+}
+"#;
+        let mut d = test_device();
+        let kernel = d.load_module(module).unwrap();
+        let config = KernelConfig::new((1, 1, 1), (1, 1, 1));
+        // Only one of the two required buffer arguments is supplied.
+        let input = d
+            .allocate(
+                32,
+                MemoryRegion::Global,
+                MemType::Device,
+                MemAccess::ReadWrite,
+            )
+            .unwrap();
+        let args = vec![input.device_ptr().to_le_bytes().to_vec()];
+        let handle = d.launch_kernel(&kernel, &config, &args);
+        assert!(!handle.is_complete());
     }
 
     #[test]
