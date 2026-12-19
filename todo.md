@@ -688,3 +688,13 @@ A test comparing batched and token-by-token prefill on quantized layers (`quanti
 - [x] The quantized kernel unpacked weights at its own default of 4 bits, whatever width the runtime packed them with. `QuantGemmKernel::for_bits` gives a kernel at the layer's width.
 - [x] Weights were treated as unsigned, so negative values were wrong. The kernel fallback now sign-extends each field. The runtime also masks each value to `bits` before packing, so a negative value no longer overwrites the next field.
 - [x] Tests: the batched-vs-serial check runs at 2, 4 and 8 bits. A new float-reference test checks the quantized projection against an f32 matmul (tolerance 2% of max |y| at 8 bits, 20% at 4 bits). The 4-bit tolerance was chosen before running the test, not tuned to fit.
+
+### License policy: no Apache-only dependencies (2026-12-20)
+- [x] `target-lexicon` replaced by the MIT crate `tpt-solutions/target-lexicon-mit` (patched in the root `Cargo.toml`, rev `297f442`)
+- [x] `ring` removed from `Cargo.lock`: `rustls-webpki` vendored at `vendor/rustls-webpki` without its optional `ring` dependency (ISC); see its `README-TPT.md`
+- [x] TLS provider switched from `aws-lc-rs` (its `aws-lc-sys` requires Apache-2.0) to `tpt-crypto-rustls` (rev `05f822a`). Owner decision, 2026-12-20. Live handshakes to huggingface.co, api.github.com and openrouter.ai succeed; expired and wrong-name certificates are rejected
+- [x] JAX replaced by `tptr.host` (`layer6_framework/tptr/host/`): NumPy matmul, attention, conv2d and layer_norm with explicit gradients. Each gradient is checked against finite differences (`tests/test_host_ops.py`). Host reference only, no TPT hardware dispatch yet
+- [x] `tptr` package license changed to `MIT OR Apache-2.0`; `LICENSE-MIT` and `LICENSE-APACHE` copied into `layer6_framework/`
+- [x] `deny.toml`: bare `Apache-2.0` is no longer allowed; git sources allow-listed for the three tpt-solutions repos
+- [ ] Audit `tpt-crypto` and `tpt-crypto-rustls` before any release relies on them for real traffic (the provider README says it is not audited)
+- [ ] Drop the `vendor/rustls-webpki` copy and its `[patch.crates-io]` entry once upstream removes the unconditional `ring` edge

@@ -43,7 +43,7 @@ TPT Script is **AI-native**: its design prioritises predictability and introspec
 │  Layer 7 — TPT-Brain / tptb  ◄── TPT Script lives here         │
 │  (Python API for ecosystem · TPT Script for optimal DX)         │
 ├─────────────────────────────────────────────────────────────────┤
-│  Layer 6 — Framework Backends (PyTorch · JAX Interop)           │
+│  Layer 6 — Framework Backends (PyTorch Interop)                 │
 ├─────────────────────────────────────────────────────────────────┤
 │  Layer 5 — TPT Primitives / tptp (TPTIR kernels + Rust)         │
 ├─────────────────────────────────────────────────────────────────┤
@@ -1082,7 +1082,6 @@ let out = tr.forward(x)
 | `tpt.io` | File I/O (CSV, Parquet, HDF5, image formats) |
 | `tpt.dist` | Distributed training utilities |
 | `tpt.compat.torch` | PyTorch tensor interoperability |
-| `tpt.compat.jax` | JAX array interoperability |
 
 ### 12.3 Python Interoperability
 
@@ -1253,7 +1252,7 @@ The compiled binary links against the **TPT Runtime** (`tptr`, see `layer4_tptr/
 
 ### 15.4 Python API Compatibility
 
-The Python API (also Layer 7) wraps the same Rust runtime. TPT Script and Python share the same underlying execution model — a TPT Script function can be called from Python via the FFI, and Python tensors can be passed in through the `tpt.compat.torch` / `tpt.compat.jax` interop modules.
+The Python API (also Layer 7) wraps the same Rust runtime. TPT Script and Python share the same underlying execution model — a TPT Script function can be called from Python via the FFI, and Python tensors can be passed in through the `tpt.compat.torch` interop module.
 
 ---
 

@@ -13,7 +13,7 @@ Key Strategic Shift: We will not wait for external languages (Mojo, etc.) to mat
 │  Layer 7 — TPT-Brain / tptb (Dual API: Python + TPT Script)   │
 │  (Python for ecosystem · TPT Script for optimal DX)           │
 ├───────────────────────────────────────────────────────────────┤
-│  Layer 6 — Framework Backends (PyTorch · JAX Interop)         │
+│  Layer 6 — Framework Backends (PyTorch Interop)               │
 ├───────────────────────────────────────────────────────────────┤
 │  Layer 5 — TPT Primitives / tptp (TPTIR kernels + Rust)       │
 ├───────────────────────────────────────────────────────────────┤
@@ -59,13 +59,13 @@ Safer FFI than C++
 Layer 6 — Framework Backends
 Language: Python (integration) + Rust (performance paths)
 Strategy:
-PyTorch/JAX integration in Python (ecosystem requirement)
+PyTorch integration in Python (ecosystem requirement)
 Performance-critical dispatch logic in Rust
 Layer 7 — TPT-Brain (tptb)
 Language: Python (primary API) + TPT Script (new language)
 Strategy: This is where we get aggressive.
 Dual API Approach:
-Python API: For ecosystem compatibility (PyTorch, JAX, Hugging Face integration)
+Python API: For ecosystem compatibility (PyTorch, Hugging Face integration)
 TPT Script: Custom language designed specifically for TPT GPU orchestration
 TPT Script Design Goals:
 Syntax: Python-like (familiar to AI/ML developers)
@@ -155,7 +155,7 @@ AI-assisted implementation (lexer, parser, type checker, compiler)
 Build internal tooling in TPT Script (CLI, profiler)
 Beta release for internal use
 Phase 3 (Months 4-6): Framework Integration & TPT Script Beta
-PyTorch/JAX integration (Python)
+PyTorch integration (Python)
 TPT Script beta release for advanced users
 Focus on distributed training and deployment use cases
 Gather feedback, iterate
@@ -203,7 +203,7 @@ Key Strategic Shift: We will design TPT Script—a custom language that is not j
 │  Layer 7 — TPT-Brain / tptb                                   │
 │  (Python API · TPT Script · AI-Native Introspection)          │
 ├───────────────────────────────────────────────────────────────┤
-│  Layer 6 — Framework Backends (PyTorch · JAX Interop)         │
+│  Layer 6 — Framework Backends (PyTorch Interop)               │
 ├───────────────────────────────────────────────────────────────┤
 │  Layer 5 — TPT Primitives / tptp (TPTIR kernels + Rust)       │
 ├───────────────────────────────────────────────────────────────┤
@@ -562,7 +562,7 @@ NVIDIA's CUDA ecosystem is built on C++ and Python. They can't easily retrofit s
 - Use internally for CLI, profiler, deployment tools
 
 ### Phase 3 (Months 4-6): Framework Integration
-- PyTorch/JAX integration (Python)
+- PyTorch integration (Python)
 - TPT Script beta for advanced users
 - Gather feedback, iterate
 

@@ -7,7 +7,7 @@ The TPT-GPU Third-Party Hardware Vendor Support Program provides a structured fr
 ## Program Benefits
 
 ### For Hardware Vendors
-- **Market Access**: Integration with TPT-GPU's growing ecosystem of ML frameworks (PyTorch; JAX planned)
+- **Market Access**: Integration with TPT-GPU's growing ecosystem of ML frameworks (PyTorch)
 - **Performance Optimization**: Access to TPT-GPU's kernel optimization tools and tuning infrastructure
 - **Certification Badge**: Official "TPT-GPU Certified" designation for qualifying hardware
 - **Technical Support**: Direct engineering support from TPT-GPU maintainers
@@ -59,7 +59,7 @@ The TPT-GPU Third-Party Hardware Vendor Support Program provides a structured fr
 ┌─────────────────────────────────────────────────────────────┐
 │                    TPT-GPU Applications                      │
 ├─────────────────────────────────────────────────────────────┤
-│              TPT Script / PyTorch (JAX planned)               │
+│              TPT Script / PyTorch                             │
 ├─────────────────────────────────────────────────────────────┤
 │                    TPTIR Compiler (Layer 3)                  │
 ├─────────────────────────────────────────────────────────────┤

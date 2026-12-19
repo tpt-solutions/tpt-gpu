@@ -23,7 +23,7 @@
 - **Shared Model Registry** — GGUF models stored once in `~/.tpt/models/` and shared across all TPT tools
 - **IDE Support** — Full LSP server, VS Code extension, formatter, and linter
 - **Browser Playground** — Try TPT Script in your browser at [`tpt-solutions.github.io/tpt-gpu/playground/`](https://tpt-solutions.github.io/tpt-gpu/playground/) (rebuilt on every push to master; also runnable locally from [`crates/out-gpu-playground/`](crates/out-gpu-playground/))
-- **Framework Integration** — PyTorch dispatch backend; JAX backend planned, not yet implemented
+- **Framework Integration** — PyTorch dispatch backend
 - **AI-Assisted Kernel Generation** — Automated kernel optimization and generation tools
 - **Comprehensive Documentation** — 17 tutorials, complete language spec, and API reference
 
@@ -189,7 +189,7 @@ Run `cargo test -p tpt-gpu-primitives --features sim` to see the fallback path v
 
 ### Framework Integration
 - **PyTorch dispatch** — Seamless backend integration
-- **JAX integration** — Planned, not yet implemented (`tptr.jax` exposes honest not-implemented stubs)
+- **Host reference ops** (`tptr.host`) — NumPy matmul, attention, conv2d and layer_norm with explicit gradients, replacing the removed JAX integration (JAX is Apache-2.0 only, which the license policy does not allow)
 - **HuggingFace support** — Model loading and inference
 - **Distributed training** — FSDP and pipeline parallelism
 
@@ -224,7 +224,7 @@ crates/                 All Rust crates (single Cargo workspace)
 layer1_isa/      SystemVerilog ISA — 32-bit fixed-length, 9-stage SIMT pipeline
 layer2_tptd/     Kernel drivers — Linux DRM, Windows WDM, macOS DriverKit (simulation-only today)
 layer3_tptc/     TPTIR compiler — MLIR-compatible dialect (C++ headers)
-layer6_framework/ Framework backends — PyTorch dispatch, JAX integration (Python)
+layer6_framework/ Framework backends — PyTorch dispatch, NumPy host ops (Python)
 layer7_tptb/     TPT Script examples and language spec
 ```
 

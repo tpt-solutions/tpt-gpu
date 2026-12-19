@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `tptr.host`: NumPy reference implementations of matmul, attention, conv2d and layer_norm with explicit gradients (`*_grad` functions), replacing the removed JAX integration. Tests check every gradient against finite differences.
+
+### Removed
+- JAX integration: `layer6_framework/tptr/jax/`, its tests and example, the `jax` extra, and the `tpt.compat` `from_jax`/`to_jax` stdlib entries. JAX is Apache-2.0 only and Apache-only dependencies are not allowed. PyTorch is the supported framework backend.
+
+### Changed
+- The `tptr` Python package is now licensed `MIT OR Apache-2.0` (was Apache-2.0).
+- License policy: no dependency may require Apache-2.0 without an MIT/ISC/BSD alternative. `target-lexicon` now comes from the MIT `tpt-solutions/target-lexicon-mit` crate. `ring` is removed from the lockfile (vendored `rustls-webpki` without its optional `ring` dependency). The rustls crypto provider is now `tpt-crypto-rustls` instead of `aws-lc-rs`, whose `aws-lc-sys` build requires Apache-2.0. `tpt-crypto-rustls` is NOT AUDITED.
+
 Targets the next crate release after `0.1.0` (expected `0.2.0`).
 
 ### Added

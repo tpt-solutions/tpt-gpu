@@ -28,13 +28,12 @@ All layers run without GPU hardware, so you can develop, test, and validate befo
 | Check your environment is ready | `cargo run -p tpt-gpu-doctor` — reports PASS/FAIL/WARN for toolchain, fmt/clippy gates, and vendor SDKs |
 | Try the Python API on CPU | `tptr` imports without a GPU; the layer6 suite (122 passing) exercises the CPU path |
 
-## Call TPT GPU from Python / PyTorch / JAX
+## Call TPT GPU from Python / PyTorch
 
 | Use case | Start here |
 |---|---|
 | Basic Python API usage (`tptr` package) | [`layer6_framework/examples/basic_usage.py`](https://github.com/tpt-solutions/tpt-gpu/blob/master/layer6_framework/examples/basic_usage.py) |
 | Interop with existing PyTorch code | [`layer6_framework/examples/pytorch_interop.py`](https://github.com/tpt-solutions/tpt-gpu/blob/master/layer6_framework/examples/pytorch_interop.py) |
-| JAX interop (planned — prints a not-implemented notice) | [`layer6_framework/examples/jax_interop.py`](https://github.com/tpt-solutions/tpt-gpu/blob/master/layer6_framework/examples/jax_interop.py) |
 
 See also tutorials [9 (Python API)](tutorials/09_python_api.md) and [10 (PyTorch Integration)](tutorials/10_pytorch_integration.md).
 

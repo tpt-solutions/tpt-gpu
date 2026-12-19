@@ -45,7 +45,7 @@ The language surface is intentionally small (~200 orthogonal operations vs PyTor
 
 ### Framework Integration
 - **PyTorch Backend** — Seamless dispatch integration
-- **JAX Integration** — Planned (not yet implemented; `tptr.jax` exposes not-implemented stubs)
+- **Host Reference Ops** — NumPy matmul, attention, conv2d and layer_norm with explicit gradients (`tptr.host`), replacing the removed JAX integration
 - **HuggingFace Support** — Model loading and inference
 - **Distributed Training** — 8-GPU FSDP examples
 
