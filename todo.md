@@ -623,7 +623,7 @@ Source: platform review plan. Findings come from code reading only; confirm each
 - [~] Batched prefill: prompts that fit the context run as one batch. Every projection is one GEMM over all rows, and attention is causal per row. Checked against the token-by-token path (K/V cache and next-token logits, two layers, with a causal-mask mutation that the test catches). Open: attention is still a per-row host loop, quantized layers are untested in batch mode, and no timing has been measured yet.
 - [x] Test gap: the synthetic test model's logits ignored the prompt, because its attention output was zeroed. `rope_test_engine_with(true)` keeps attention in the path, and `prompt_changes_next_token_logits` fails without prefill (checked). Still open: a fixture with real weights.
 - [ ] Python wheels via `maturin` (`pip install tptr` without Rust)
-- [ ] Windows/macOS test jobs in CI
+- [x] Windows/macOS test jobs in CI — `ci.yml` `test` job runs fmt, clippy and `cargo test --workspace` on ubuntu, windows and macos (checked locally on Windows: tests pass, fmt clean, clippy clean)
 
 ### Automation / DX
 - [~] Merge `tpt-gpu-doctor` — doctor now reports the TPTIR backend; CLI doctor checks not yet merged and the CLI doctor checks (`tpt-gpu-script-cli/src/lib.rs:517-700`); report stub state and sim-vs-real device
