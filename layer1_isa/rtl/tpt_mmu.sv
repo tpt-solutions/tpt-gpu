@@ -9,6 +9,8 @@
 // Shared/Local memory spaces are identity-mapped (bypass TLB).
 //==============================================================================
 
+import tpt_pkg::*;
+
 module tpt_mmu (
     input  logic              clk_i,
     input  logic              rst_n_i,
@@ -32,8 +34,6 @@ module tpt_mmu (
     output logic              event_tlb_miss_o
 );
 
-  import tpt_pkg::*;
-
   typedef struct packed {
     logic [25:0]  vpn;
     logic [17:0]  pfn;
@@ -42,7 +42,7 @@ module tpt_mmu (
     logic         readable;
     logic         writable;
     logic         executable;
-    logic         global;
+    logic         is_global;
   } tlb_entry_t;
 
   localparam TLB_ENTRIES = 64;
@@ -155,12 +155,12 @@ module tpt_mmu (
         itlb[0] <= '{vpn: req_vpn, pfn: ptw_pa_i[39:22],
                      valid: 1'b1, dirty: 1'b0,
                      readable: 1'b1, writable: 1'b0,
-                     executable: 1'b1, global: 1'b0};
+                     executable: 1'b1, is_global: 1'b0};
       end else begin
         dtlb[0] <= '{vpn: req_vpn, pfn: ptw_pa_i[39:22],
                      valid: 1'b1, dirty: is_write_i,
                      readable: 1'b1, writable: 1'b1,
-                     executable: 1'b0, global: 1'b0};
+                     executable: 1'b0, is_global: 1'b0};
       end
     end
   end

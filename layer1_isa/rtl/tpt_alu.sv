@@ -95,12 +95,11 @@ module tpt_alu (
           FUNC_SRL:    alu_result = src_a >> src_b[4:0];
           FUNC_SRA:    alu_result = $signed(src_a) >>> src_b[4:0];
           FUNC_CLZ: begin
+            // Ascending scan: the last (highest) set bit wins, which equals
+            // the descending-with-break result without using `break`.
             alu_result = '0;
-            for (int i = 31; i >= 0; i--) begin
-              if (src_a[i]) begin
-                alu_result = 31 - i;
-                break;
-              end
+            for (int i = 0; i < 32; i++) begin
+              if (src_a[i]) alu_result = 31 - i;
             end
           end
           FUNC_POPC: begin

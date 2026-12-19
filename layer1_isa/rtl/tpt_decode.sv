@@ -65,7 +65,7 @@ module tpt_decode (
         decoded_o.rs1       = rs1_field;
         decoded_o.rs2       = rs2_field;
         decoded_o.func      = func_field;
-        if (func_field inside {FUNC_ADDI, FUNC_SUBI}) begin
+        if ((func_field == FUNC_ADDI) || (func_field == FUNC_SUBI)) begin
           decoded_o.is_r_type = 1'b0;
           decoded_o.is_i_type = 1'b1;
           decoded_o.imm       = imm_field;
