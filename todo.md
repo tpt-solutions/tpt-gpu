@@ -605,7 +605,7 @@ Source: platform review plan. Findings come from code reading only; confirm each
 
 ### Week 2 — adoption
 - [~] Ship a real `tpt` bin alias — `tpt` bin alias already existed (`src/bin/tpt.rs`); completions and `tpt --help` listing still open + shell completions; `tpt --help` lists doctor/serve/bench
-- [~] Top-level `examples/` — 3 CI-checked examples (hello-tensor, custom-kernel, gemm-vs-cpu); llm-chat-local, pytorch-drop-in, autotune-a-kernel not written (see examples/README.md) (hello-tensor, gemm-vs-cpu, llm-chat-local, pytorch-drop-in, custom-kernel, autotune-a-kernel), each with README + expected output
+- [~] Top-level `examples/` — 4 CI-checked examples (hello-tensor, custom-kernel, gemm-vs-cpu, llm-chat-local on a no-weights fixture); pytorch-drop-in, autotune-a-kernel not written (see examples/README.md) (hello-tensor, gemm-vs-cpu, llm-chat-local, pytorch-drop-in, custom-kernel, autotune-a-kernel), each with README + expected output
 - [x] `tools/run-examples` script wired into CI so examples never rot
 - [ ] README quickstart restructure: three paths (no GPU / NVIDIA / serve a model)
 - [ ] Docker image `ghcr.io/tpt-solutions/tpt-gpu` (CPU + CUDA variants)
@@ -658,7 +658,7 @@ Done this pass, each with tests where the behaviour is testable:
 - **Doctor**: reports the TPTIR backend.
 
 Open, found during this work:
-- **TPTIR operation parser (critical)**: `tpt-gpu-compiler::ir::parse_assembly` only reads `^label` lines and comments. It never creates operations, so `compile_native` and the runtime's `load_module` path silently drop every instruction. The runtime test suite passes because it does not check operation content. Fix: parse TPTIR operations against `layer3_tptc/spec/tptir_spec.md`, then make `load_module` and `compile_native` reject any line they do not understand. Until then, treat runtime-loaded TPTIR as unverified.
+- **TPTIR operation parser**: done for the emitted dialect. `parse_assembly` reads the module/func.func wrapper, blocks, named or numeric SSA values, and every op the compiler knows, and it rejects anything else with a line number. Unknown ops (e.g. `tptir.max`, `tptir.divf`), branch successors and malformed types are errors, not silent drops. `Region's Display and the emitter share one formatter, so output round-trips. Still open: (a) TPT Script's emitter writes a different dialect (`tpt.add`, `constant N : i64`, no `module` wrapper) that this parser rejects; (b) the spec's quoted form `"tptir.op"(...)` is not accepted; (c) operands carry no types, so no operand type-checking happens in the parser; (d) the simulated `launch_kernel` dispatches by kernel name and never runs the module body, so runtime tests cannot verify kernel behaviour yet.
 - **Interpreter coverage**: `tpt test` does not handle `if`, `for`, `while`, indexing, or named arguments.
 - **Still not done from Phase 17**: Docker image, Codespaces prebuild, prebuilt binaries and `cargo binstall`, migration guides, quickstart restructure, `tpt new --template`, sampling options (top-p, repetition penalty, stop sequences, grammar), Python wheels, Windows test CI, release automation, `cargo-nextest`/`llvm-cov`/`semver-checks`, fuzzing, error-code doc links, self-verifying kernels, tuning-profile database, playground sharing, cost estimator, vendor badges.
 - **Scoreboard**: still empty. CPU timings are excluded by design. Real data needs a GPU timing path, which is not implemented.
