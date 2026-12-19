@@ -592,21 +592,21 @@
 Source: platform review plan. Findings come from code reading only; confirm each with a build/test before closing.
 
 ### Week 1 — trust and safety
-- [ ] B1: Decide on the uncommitted deletions of `CODE_OF_CONDUCT.md`, `SECURITY.md`, and `todo 1260627/1260718/1260802.md`; restore or move community-health files to `.github/`; commit `history/` deliberately
+- [x] B1: Decide — resolved: files removed on purpose (user decision 2026-12-20); commit e4c91f0 records it on the uncommitted deletions of `CODE_OF_CONDUCT.md`, `SECURITY.md`, and `todo 1260627/1260718/1260802.md`; restore or move community-health files to `.github/`; commit `history/` deliberately
 - [x] B2: Harden `crates/tpt-gpu-serve/src/server.rs` — fix `split_off(sep+4)` panic, cap header (~16 KB) and body (~1–4 MB) with 413/431, socket timeouts, bounded worker pool, optional `--api-key`, refuse non-loopback `--host` without a key, parse headers as bytes (lossy-UTF-8 index mismatch), add 413/431 to `status_text`; tests for oversized header, oversized `Content-Length`, malformed request
 - [x] B3: C FFI guard helper `with_dev` in `out-gpu-runtime-c/src/lib.rs` (null check, poisoned-mutex recovery, `catch_unwind` → error status); convert PyO3 `.unwrap()`s in `out-gpu-runtime-py/src/lib.rs` to `PyErr`; poisoned-mutex test
 - [x] B4: Label `tpt-gpu-bench` rows `source: simulated|measured`, add SIMULATED banner, gate `scoreboard.yml`/`BENCHMARKS.md` against sim data; time the real CPU fallback instead of the FLOP formula
 - [x] B7: Update `CLAUDE.md` crate count/tables (24 crates incl. `tpt-gpu-serve`, `tpt-gpu-uir-adapter`); use `--workspace` in `ci.yml`; add CI check for crate-count/doc drift
 
 ### Bugs and risks (later)
-- [ ] B5: Wire `out-gpu-dispatch` `hardware_gemm`/conv2d to `tpt-gpu-runtime`, or document as inert / remove from workspace
-- [ ] B6: Make Rust `compile_native` the default over the `ffi_stubs.cpp` passthrough; surface `is_stub()` in `tpt-gpu-doctor` and `--version`; test that fails if stub is active in release
+- [x] B5: Wire — crate removed from the workspace (dead stub, no dependents) `out-gpu-dispatch` `hardware_gemm`/conv2d to `tpt-gpu-runtime`, or document as inert / remove from workspace
+- [x] B6: Make Rust — passthrough replaced with a loud failure; native Rust parser does NOT yet read TPTIR operations (see "TPTIR operation parser" below) `compile_native` the default over the `ffi_stubs.cpp` passthrough; surface `is_stub()` in `tpt-gpu-doctor` and `--version`; test that fails if stub is active in release
 - [x] B8: Add `Device::new_rocm`/`new_metal` returning a clear "unsupported" error; add opt-in/self-hosted GPU CI job
 
 ### Week 2 — adoption
 - [~] Ship a real `tpt` bin alias — `tpt` bin alias already existed (`src/bin/tpt.rs`); completions and `tpt --help` listing still open + shell completions; `tpt --help` lists doctor/serve/bench
-- [ ] Top-level `examples/` (hello-tensor, gemm-vs-cpu, llm-chat-local, pytorch-drop-in, custom-kernel, autotune-a-kernel), each with README + expected output
-- [ ] `tools/run-examples` script wired into CI so examples never rot
+- [~] Top-level `examples/` — 3 CI-checked examples (hello-tensor, custom-kernel, gemm-vs-cpu); llm-chat-local, pytorch-drop-in, autotune-a-kernel not written (see examples/README.md) (hello-tensor, gemm-vs-cpu, llm-chat-local, pytorch-drop-in, custom-kernel, autotune-a-kernel), each with README + expected output
+- [x] `tools/run-examples` script wired into CI so examples never rot
 - [ ] README quickstart restructure: three paths (no GPU / NVIDIA / serve a model)
 - [ ] Docker image `ghcr.io/tpt-solutions/tpt-gpu` (CPU + CUDA variants)
 - [ ] Codespaces badge + prebuild; `cargo generate`/GitHub template repo
@@ -614,26 +614,26 @@ Source: platform review plan. Findings come from code reading only; confirm each
 - [ ] Migration guides: from CUDA C, from Triton, from PyTorch custom ops
 
 ### Week 3 — features
-- [ ] `tpt test` (`@test` blocks on CPU fallback), `tpt bench`, `tpt build --emit tptir`, `tpt add`
+- [~] `tpt test` — host interpreter for a subset (scalars, f32 vectors, let/return, user calls, tpt.* elementwise, assert/assert_close); no if/for/while yet (`@test` blocks on CPU fallback), `tpt bench`, `tpt build --emit tptir`, `tpt add`
 - [ ] `tpt new --template <kernel|library|inference-server|pytorch-extension|benchmark-suite>`
-- [ ] `tpt-gpu-serve`: `/health`, `/metrics` (Prometheus), `/v1/embeddings`, request queue/continuous batching, graceful shutdown
+- [~] `tpt-gpu-serve`: `/health` — /health and /metrics done; batching, /v1/embeddings and graceful shutdown still open, `/metrics` (Prometheus), `/v1/embeddings`, request queue/continuous batching, graceful shutdown
 - [ ] Sampling: top-p, repetition penalty, stop sequences, grammar/JSON-constrained decoding
 - [ ] Python wheels via `maturin` (`pip install tptr` without Rust)
 - [ ] Windows/macOS test jobs in CI
 
 ### Automation / DX
-- [ ] Merge `tpt-gpu-doctor` and the CLI doctor checks (`tpt-gpu-script-cli/src/lib.rs:517-700`); report stub state and sim-vs-real device
+- [~] Merge `tpt-gpu-doctor` — doctor now reports the TPTIR backend; CLI doctor checks not yet merged and the CLI doctor checks (`tpt-gpu-script-cli/src/lib.rs:517-700`); report stub state and sim-vs-real device
 - [ ] `release-plz`/`cargo-release` to generate versions and the 24 per-crate changelogs
 - [ ] CI: `cargo-nextest`, `cargo-llvm-cov`, `cargo-semver-checks`, MSRV pin, docs link checker
 - [ ] Nightly `cargo-fuzz` for lexer/parser and GGUF importer
 - [ ] `TPTR-E0xx` error codes link to docs anchors
-- [ ] Add `.gitattributes` (`* text=auto`); archive or delete `history/` and old `todo *.md`
+- [x] Add `.gitattributes` — `* text=auto` added; index was already LF so no blobs changed (`* text=auto`); archive or delete `history/` and old `todo *.md`
 
 ### Innovation backlog
-- [ ] Roofline analyser (`tpt-gpu-bench --roofline`) + LSP inlay hint using `@complexity`
+- [~] Roofline analyser — `tpt-bench --roofline` done; LSP inlay hint not done (`tpt-gpu-bench --roofline`) + LSP inlay hint using `@complexity`
 - [ ] Self-verifying kernels: auto-generated differential property tests from `@constraint`
 - [ ] Shared, versioned tuning-profile database keyed by device fingerprint
-- [ ] `tpt run hf:org/model` one-command download → import → serve
+- [x] `tpt run hf:org/model` — `tpt run hf:...`; needs network and a built tpt-serve, not CI-tested one-command download → import → serve
 - [ ] Playground shareable links + "open in playground" doc badges
 - [ ] Cost/energy estimator in model optimizer
 - [ ] Vendor-cert badges in README
@@ -642,3 +642,23 @@ Source: platform review plan. Findings come from code reading only; confirm each
 - Done in code, each with tests: B2 (serve header/body caps, timeouts, connection cap, optional bearer key, non-loopback refusal, `/health`), B3 (`run_on_device` guard in the C ABI, poisoned-lock recovery in PyO3), B4 (`timing_source` field; simulated reports excluded from scoreboard and refused by `--contribute`), B7 (CI `--workspace` plus crate-count drift check; CLAUDE.md corrected to 24 crates), B8 (`Device::new_rocm`/`new_metal` return explicit errors).
 - Open, found during verification: `crates/tpt-gpu-kernelgen/tests/emit_tptuir.rs` locates its CLI binary relative to the test executable, which fails under this workspace's target layout. Fails before and after this change; needs a `CARGO_BIN_EXE_*`-based fix.
 - Still open: B1 (needs a decision on the deleted community files), B5, B6, and everything in Weeks 2–3, the automation list, and the innovation backlog. Several require external accounts or hardware (Docker registry, Marketplace publish, ROCm/Metal and GPU CI runners).
+
+### Phase 17 — status update (2026-12-20)
+
+Done this pass, each with tests where the behaviour is testable:
+- **Kernelgen test**: binary path now comes from `CARGO_BIN_EXE_*`; the test passes.
+- **B5**: `out-gpu-dispatch` removed from the workspace.
+- **B6**: compiler `ffi` C++ passthrough only builds with `--features ffi`; `compile_kernel` without the backend returns an error instead of echoing the source.
+- **B8 / CI**: `rocm` and `metal` features added to `tpt-gpu-runtime`. CI's ROCm step had never compiled, because `sym!` was not in scope and the runtime had no `rocm` feature. The CUDA step had the same `sym!` failure. Both fixed by `#[macro_use]` on `vendor::dynlink`. A macOS job for Metal and an `examples` job were added.
+- **B4 extension**: `tpt-bench --cpu` times a naive CPU GEMM and tags reports `cpu-measured`. The scoreboard excludes them, since a CPU number is not a GPU result. `--roofline` prints arithmetic intensity and the compute/memory bound.
+- **Serve**: `GET /metrics` in Prometheus text format (status counts, generated tokens, auth failures, latency, active connections).
+- **tpt test**: `tpt test <file>` runs `@test` functions on the host interpreter. `@requires_gpu` tests are skipped.
+- **tpt run hf:…**: download a GGUF from HuggingFace (SHA-256 checked when given) and start `tpt-serve`.
+- **Examples**: `examples/` with three CI-checked projects and `tools/run-examples.sh`.
+- **Doctor**: reports the TPTIR backend.
+
+Open, found during this work:
+- **TPTIR operation parser (critical)**: `tpt-gpu-compiler::ir::parse_assembly` only reads `^label` lines and comments. It never creates operations, so `compile_native` and the runtime's `load_module` path silently drop every instruction. The runtime test suite passes because it does not check operation content. Fix: parse TPTIR operations against `layer3_tptc/spec/tptir_spec.md`, then make `load_module` and `compile_native` reject any line they do not understand. Until then, treat runtime-loaded TPTIR as unverified.
+- **Interpreter coverage**: `tpt test` does not handle `if`, `for`, `while`, indexing, or named arguments.
+- **Still not done from Phase 17**: Docker image, Codespaces prebuild, prebuilt binaries and `cargo binstall`, migration guides, quickstart restructure, `tpt new --template`, sampling options (top-p, repetition penalty, stop sequences, grammar), Python wheels, Windows test CI, release automation, `cargo-nextest`/`llvm-cov`/`semver-checks`, fuzzing, error-code doc links, self-verifying kernels, tuning-profile database, playground sharing, cost estimator, vendor badges.
+- **Scoreboard**: still empty. CPU timings are excluded by design. Real data needs a GPU timing path, which is not implemented.
