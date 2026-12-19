@@ -49,13 +49,22 @@ jobs:
       run: cargo fmt --all -- --check
     
     - name: Run clippy
-      run: cargo clippy --all-targets -- -D warnings
+      run: cargo clippy --workspace --all-targets -- -D warnings
     
+    - name: Check workspace members match crates/ and CLAUDE.md
+      shell: bash
+      run: |
+        dirs=$(ls -d crates/*/ | wc -l)
+        members=$(grep -c "^    \"crates/" Cargo.toml)
+        claimed=$(grep -oE "All [0-9]+ crates" CLAUDE.md | grep -oE "[0-9]+")
+        echo "crates dirs=$dirs workspace members=$members CLAUDE.md claims=$claimed"
+        test "$dirs" = "$members" && test "$dirs" = "$claimed"
+
     - name: Build
-      run: cargo build --verbose
+      run: cargo build --workspace --verbose
     
     - name: Run tests
-      run: cargo test --verbose
+      run: cargo test --workspace --verbose
 
   build-release:
     name: Build Release

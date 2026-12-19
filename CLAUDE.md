@@ -171,7 +171,7 @@ The `tpt-gpu-model-registry` crate is shared across tpt-gpu, tpt-spark, and tpt-
 
 ## Crates
 
-All 22 crates live in `crates/<package-name>/` as members of the single root workspace. Crates prefixed `out-gpu-*` are internal-only (`publish = false`, never pushed to crates.io); everything prefixed `tpt-gpu-*` is published:
+All 24 crates live in `crates/<package-name>/` as members of the single root workspace. Crates prefixed `out-gpu-*` are internal-only (`publish = false`, never pushed to crates.io); everything prefixed `tpt-gpu-*` is published:
 
 | Crate | Location |
 |-------|----------|
@@ -197,6 +197,8 @@ All 22 crates live in `crates/<package-name>/` as members of the single root wor
 | `tpt-gpu-script-lsp` | `crates/tpt-gpu-script-lsp` |
 | `tpt-gpu-shared` | `crates/tpt-gpu-shared` |
 | `tpt-gpu-vendor-cert` | `crates/tpt-gpu-vendor-cert` |
+| `tpt-gpu-serve` | `crates/tpt-gpu-serve` |
+| `tpt-gpu-uir-adapter` | `crates/tpt-gpu-uir-adapter` |
 
 ---
 
