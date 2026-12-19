@@ -1,0 +1,15 @@
+# gemm-vs-cpu — measure the naive CPU reference GEMM on this host.
+# Small sizes so the example finishes in seconds, including in CI.
+[target]
+gpu = "sim"
+label = "gemm-vs-cpu-example"
+
+[run]
+warmup = 1
+iterations = 3
+
+[[workload]]
+kind = "gemm"
+M = [128, 256]
+N = [128]
+K = [128]

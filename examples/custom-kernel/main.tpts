@@ -1,0 +1,32 @@
+// custom-kernel — a fused scale-and-relu, with tests that pin its behaviour.
+//
+//   tpt test examples/custom-kernel/main.tpts
+//
+// The tests run on the host interpreter. Kernel bodies are checked with the
+// same CPU semantics, so a wrong formula fails here before it reaches a GPU.
+
+import tpt
+
+@doc("y = relu(scale * x), element-wise.")
+@input("x: Tensor[f32, *]", description="Input tensor")
+@input("scale: f32", description="Scalar multiplier")
+@output("Tensor[f32, *]", description="Activated tensor")
+@requires_gpu(true)
+@complexity("O(n)")
+fn scaled_relu(x: Tensor[f32, *], scale: f32) -> Tensor[f32, *] {
+    let scaled = tpt.mul_scalar(x, scale)
+    let y = tpt.relu(scaled)
+    return y
+}
+
+@test
+fn scaled_relu_clamps_negatives() {
+    let y = scaled_relu([-2.0, -0.5, 0.0, 1.0, 3.0], 2.0)
+    assert_close(y, [0.0, 0.0, 0.0, 2.0, 6.0], 0.0001)
+}
+
+@test
+fn scale_of_one_is_identity_for_positives() {
+    let x = [0.25, 4.0]
+    assert_close(scaled_relu(x, 1.0), x, 0.0)
+}
