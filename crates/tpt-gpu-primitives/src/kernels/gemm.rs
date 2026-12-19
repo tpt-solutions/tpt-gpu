@@ -249,18 +249,59 @@ impl GemmKernel {
             output.copy_to_host(&mut c_raw)?;
         }
 
-        for i in 0..m {
-            for j in 0..n {
-                let mut acc = 0.0f32;
-                for kk in 0..k {
-                    acc += a_raw[i * k + kk] * b_raw[kk * n + j];
-                }
-                let prev = if beta != 0.0 { c_raw[i * n + j] } else { 0.0 };
-                c_raw[i * n + j] = alpha * acc + beta * prev;
-            }
-        }
+        gemm_host(&a_raw, &b_raw, &mut c_raw, alpha, beta, m, n, k);
 
         output.copy_from_host(&c_raw)
+    }
+}
+
+/// Rows of B held in cache per pass over C. A `KC x n` panel of B is reused
+/// by every row of A before the next panel is loaded.
+const GEMM_KC: usize = 64;
+
+/// Host GEMM: `C = alpha * A @ B + beta * C` for row-major `A` (m x k),
+/// `B` (k x n) and `C` (m x n).
+///
+/// Loop order is i-k-j with k blocked by [`GEMM_KC`], so the innermost loop
+/// reads B and C contiguously and auto-vectorises. The naive i-j-k order read
+/// B with stride `n` in the innermost loop. Summation order differs from
+/// that order, so results match it only up to rounding.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn gemm_host(
+    a: &[f32],
+    b: &[f32],
+    c: &mut [f32],
+    alpha: f32,
+    beta: f32,
+    m: usize,
+    n: usize,
+    k: usize,
+) {
+    debug_assert_eq!(a.len(), m * k);
+    debug_assert_eq!(b.len(), k * n);
+    debug_assert_eq!(c.len(), m * n);
+
+    if beta == 0.0 {
+        c.iter_mut().for_each(|x| *x = 0.0);
+    } else if beta != 1.0 {
+        c.iter_mut().for_each(|x| *x *= beta);
+    }
+    if n == 0 {
+        return;
+    }
+    for kb in (0..k).step_by(GEMM_KC) {
+        let kend = (kb + GEMM_KC).min(k);
+        for i in 0..m {
+            let c_row = &mut c[i * n..(i + 1) * n];
+            for kk in kb..kend {
+                // No zero-skip: `0 * Inf` must still produce NaN, as in the naive loop.
+                let aik = alpha * a[i * k + kk];
+                let b_row = &b[kk * n..(kk + 1) * n];
+                for (cj, bj) in c_row.iter_mut().zip(b_row) {
+                    *cj += aik * bj;
+                }
+            }
+        }
     }
 }
 
@@ -429,5 +470,101 @@ mod tests {
         let kernel = GemmKernel::new();
         let out = kernel.execute(&a, &b, None, 1.0, 0.0).unwrap();
         assert_eq!(out.shape(), &Shape::dim2(2, 2));
+    }
+}
+
+#[cfg(test)]
+mod host_gemm_tests {
+    use super::gemm_host;
+
+    /// The naive i-j-k reference that `gemm_host` replaced.
+    #[allow(clippy::too_many_arguments)]
+    fn gemm_reference(
+        a: &[f32],
+        b: &[f32],
+        c: &mut [f32],
+        alpha: f32,
+        beta: f32,
+        m: usize,
+        n: usize,
+        k: usize,
+    ) {
+        for i in 0..m {
+            for j in 0..n {
+                let mut acc = 0.0f32;
+                for kk in 0..k {
+                    acc += a[i * k + kk] * b[kk * n + j];
+                }
+                let prev = if beta != 0.0 { c[i * n + j] } else { 0.0 };
+                c[i * n + j] = alpha * acc + beta * prev;
+            }
+        }
+    }
+
+    fn lcg_fill(len: usize, seed: &mut u32) -> Vec<f32> {
+        (0..len)
+            .map(|_| {
+                *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                ((*seed >> 8) as f32 / (1u32 << 24) as f32) * 2.0 - 1.0
+            })
+            .collect()
+    }
+
+    #[test]
+    fn blocked_matches_reference_across_shapes() {
+        // Shapes include k values that cross the 64-row k-block boundary.
+        let shapes = [
+            (1, 1, 1),
+            (3, 5, 7),
+            (2, 3, 64),
+            (2, 3, 65),
+            (17, 70, 129),
+            (64, 33, 200),
+        ];
+        let scalars = [(1.0, 0.0), (2.0, 0.5), (1.0, 1.0), (0.5, -1.0)];
+        let mut seed = 7u32;
+        for &(m, n, k) in &shapes {
+            let a = lcg_fill(m * k, &mut seed);
+            let b = lcg_fill(k * n, &mut seed);
+            let c0 = lcg_fill(m * n, &mut seed);
+            for &(alpha, beta) in &scalars {
+                let mut want = c0.clone();
+                gemm_reference(&a, &b, &mut want, alpha, beta, m, n, k);
+                let mut got = c0.clone();
+                gemm_host(&a, &b, &mut got, alpha, beta, m, n, k);
+                for (idx, (w, g)) in want.iter().zip(&got).enumerate() {
+                    let tol = 1e-4 * (1.0 + w.abs());
+                    assert!(
+                        (w - g).abs() <= tol,
+                        "shape {m}x{n}x{k} alpha {alpha} beta {beta} idx {idx}: want {w}, got {g}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zero_inner_dimension_gives_beta_c() {
+        let mut c = vec![2.0f32, 4.0];
+        gemm_host(&[], &[], &mut c, 1.0, 0.5, 1, 2, 0);
+        assert_eq!(c, vec![1.0, 2.0]);
+    }
+
+    #[test]
+    fn inf_in_b_times_zero_in_a_is_nan_as_in_reference() {
+        let a = [0.0f32];
+        let b = [f32::INFINITY];
+        let mut got = [0.0f32];
+        gemm_host(&a, &b, &mut got, 1.0, 0.0, 1, 1, 1);
+        assert!(got[0].is_nan());
+    }
+
+    #[test]
+    fn beta_zero_ignores_nan_in_c() {
+        let a = [1.0f32, 2.0];
+        let b = [3.0f32, 4.0];
+        let mut c = [f32::NAN];
+        gemm_host(&a, &b, &mut c, 1.0, 0.0, 1, 1, 2);
+        assert_eq!(c[0], 11.0);
     }
 }
