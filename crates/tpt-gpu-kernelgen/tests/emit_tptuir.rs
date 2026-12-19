@@ -7,21 +7,11 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Locate the `tpt-gpu-kernelgen` binary. Prefer the Cargo-injected
-/// `CARGO_BIN_EXE_*` var; fall back to deriving it from the test executable's
-/// location (`<target>/<profile>/tpt-gpu-kernelgen[.exe]`).
+/// Path to the `tpt-gpu-kernelgen` binary. Cargo sets `CARGO_BIN_EXE_<name>`
+/// at compile time for integration tests of the same package, so this works
+/// regardless of target-directory layout (todo.md Phase 17).
 fn kernelgen_bin() -> PathBuf {
-    if let Ok(p) = std::env::var("CARGO_BIN_EXE_tpt_gpu_kernelgen") {
-        return PathBuf::from(p);
-    }
-    let exe = std::env::current_exe().expect("current_exe");
-    let profile_dir = exe.parent().and_then(|p| p.parent()).expect("profile dir");
-    let name = if cfg!(windows) {
-        "tpt-gpu-kernelgen.exe"
-    } else {
-        "tpt-gpu-kernelgen"
-    };
-    profile_dir.join(name)
+    PathBuf::from(env!("CARGO_BIN_EXE_tpt-gpu-kernelgen"))
 }
 
 #[test]
