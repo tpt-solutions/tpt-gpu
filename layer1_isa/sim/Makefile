@@ -40,6 +40,8 @@ RTL_SRC = \
     $(RTL_DIR)/tpt_mmu.sv \
     $(RTL_DIR)/tpt_csr.sv \
     $(RTL_DIR)/tpt_core.sv \
+    $(RTL_DIR)/tpt_l2cache.sv \
+    $(RTL_DIR)/tpt_mem_ctrl.sv \
     $(RTL_DIR)/tpt_gpu_top.sv
 
 TB_SRC = $(SIM_DIR)/tpt_tb.sv
