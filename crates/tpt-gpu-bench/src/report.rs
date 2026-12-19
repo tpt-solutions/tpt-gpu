@@ -63,8 +63,12 @@ impl BenchRun {
 /// Timing came from the FLOP-based estimator in `main.rs::simulate_kernel`.
 /// These numbers are NOT hardware measurements.
 pub const TIMING_SIMULATED: &str = "simulated";
-/// Timing came from a real measurement on hardware or the real CPU fallback.
+/// Timing came from a real measurement on GPU hardware. Only this value may
+/// enter the community scoreboard.
 pub const TIMING_MEASURED: &str = "measured";
+/// Timing came from a real measurement of the naive CPU reference GEMM
+/// (`--cpu`). It is real, but it is not a GPU result.
+pub const TIMING_CPU_MEASURED: &str = "cpu-measured";
 
 fn default_timing_source() -> String {
     // Reports written before the field existed were all simulated.
@@ -164,12 +168,18 @@ impl BenchReport {
             self.user_label.as_deref().unwrap_or(&self.gpu_model)
         ));
         out.push_str(&format!("**GPU:** {}  \n", self.gpu_model));
-        if self.timing_source != TIMING_MEASURED {
-            out.push_str(
+        match self.timing_source.as_str() {
+            TIMING_MEASURED => {}
+            TIMING_CPU_MEASURED => out.push_str(
+                "> **CPU REFERENCE TIMING.** Times are measured on this host with a naive \
+                 CPU GEMM. They are not GPU results and are excluded from the community \
+                 scoreboard.\n\n",
+            ),
+            _ => out.push_str(
                 "> **SIMULATED TIMING.** Times are estimated from FLOP count at a reference \
                  throughput. GFLOPS and efficiency are not hardware measurements and are \
                  excluded from the community scoreboard.\n\n",
-            );
+            ),
         }
         out.push_str(&format!("**Timestamp:** {}  \n\n", self.timestamp));
         out.push_str(&format!(

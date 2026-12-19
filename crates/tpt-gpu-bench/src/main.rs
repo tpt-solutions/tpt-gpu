@@ -1,8 +1,10 @@
 mod baseline;
 mod config;
 mod correctness;
+mod cpu_ref;
 mod detect;
 mod report;
+mod roofline;
 mod scoreboard;
 
 use anyhow::{bail, Context, Result};
@@ -54,6 +56,24 @@ struct Cli {
     /// Defaults to BENCHMARKS.md in the repo root.
     #[arg(long)]
     benchmarks_md: Option<PathBuf>,
+
+    /// Time gemm cases with the reference CPU GEMM on this host instead of the
+    /// simulated estimator. Other kinds are skipped. Results are tagged
+    /// `cpu-measured` and never enter the GPU scoreboard.
+    #[arg(long)]
+    cpu: bool,
+
+    /// Print arithmetic intensity and roofline bounds for the expanded cases, then exit.
+    #[arg(long)]
+    roofline: bool,
+
+    /// Device peak compute in TFLOPS, used by --roofline.
+    #[arg(long)]
+    peak_tflops: Option<f64>,
+
+    /// Device peak memory bandwidth in GB/s, used by --roofline.
+    #[arg(long)]
+    peak_gbps: Option<f64>,
 }
 
 fn main() -> Result<()> {
@@ -89,10 +109,31 @@ fn main() -> Result<()> {
 
     let cases = config::expand(&cfg);
     println!("Expanding workloads → {} cases", cases.len());
-    println!(
-        "NOTE: timings are SIMULATED (FLOP count ÷ reference throughput). GFLOPS and \
-         efficiency are estimates, not hardware measurements.\n"
-    );
+
+    if cli.roofline {
+        let points = roofline::analyse(&cases, cli.peak_tflops, cli.peak_gbps);
+        roofline::print(&points, cli.peak_tflops, cli.peak_gbps);
+        return Ok(());
+    }
+
+    if cli.cpu {
+        println!(
+            "NOTE: timings are MEASURED on this host with a naive CPU GEMM (gemm cases only). \
+             They are not GPU results and are excluded from the scoreboard."
+        );
+        if cfg!(debug_assertions) {
+            println!(
+                "WARNING: this is a debug build. Naive GEMM timings are far slower than release. \
+                 Use `cargo run --release` for representative numbers."
+            );
+        }
+        println!();
+    } else {
+        println!(
+            "NOTE: timings are SIMULATED (FLOP count ÷ reference throughput). GFLOPS and \
+             efficiency are estimates, not hardware measurements. Use --cpu for measured timings.\n"
+        );
+    }
 
     let mut runs = Vec::with_capacity(cases.len());
     let mut contribute_entries: HashMap<String, baseline::ProfileEntry> = HashMap::new();
@@ -107,21 +148,38 @@ fn main() -> Result<()> {
             );
         }
 
-        // Simulate execution time (real hardware path would call into tptp-core here)
-        let time_ms = simulate_kernel(case, warmup, iterations);
+        let time_ms = if cli.cpu {
+            if case.kind != "gemm" {
+                eprintln!(
+                    "  SKIP  {}  (no CPU reference timing for kind `{}`)",
+                    case.label, case.kind
+                );
+                continue;
+            }
+            let dim = |key: &str| case.params.get(key).and_then(|v| v.as_u64()).unwrap_or(0);
+            let (m, k, n) = (dim("M") as usize, dim("K") as usize, dim("N") as usize);
+            cpu_ref::time_gemm_ms(m, k, n, warmup, iterations)
+        } else {
+            // Simulated estimate: FLOPs divided by a reference throughput.
+            simulate_kernel(case, warmup, iterations)
+        };
 
-        // Baseline lookup
-        let (baseline_time_ms, baseline_backend) = match &profile {
-            Some(p) => match p.lookup(case) {
-                Some(entry) => (Some(entry.time_ms), Some(entry.vendor_backend.clone())),
+        // Baseline lookup. CPU timings have no GPU baseline to compare against.
+        let (baseline_time_ms, baseline_backend) = if cli.cpu {
+            (None, None)
+        } else {
+            match &profile {
+                Some(p) => match p.lookup(case) {
+                    Some(entry) => (Some(entry.time_ms), Some(entry.vendor_backend.clone())),
+                    None => {
+                        let bt = baseline::sim_baseline_ms(case);
+                        (Some(bt), Some("sim-estimate".to_string()))
+                    }
+                },
                 None => {
                     let bt = baseline::sim_baseline_ms(case);
                     (Some(bt), Some("sim-estimate".to_string()))
                 }
-            },
-            None => {
-                let bt = baseline::sim_baseline_ms(case);
-                (Some(bt), Some("sim-estimate".to_string()))
             }
         };
 
@@ -162,19 +220,27 @@ fn main() -> Result<()> {
         runs.push(run);
     }
 
-    let report = report::BenchReport::build(&gpu.model, cfg.target.label.as_deref(), runs);
+    let mut report = report::BenchReport::build(&gpu.model, cfg.target.label.as_deref(), runs);
+    if cli.cpu {
+        report.gpu_model = format!("cpu-reference ({})", std::env::consts::OS);
+        report.timing_source = report::TIMING_CPU_MEASURED.to_string();
+    }
 
     // Write results
     std::fs::create_dir_all(&cli.output)?;
     let ts = chrono::Utc::now().format("%Y%m%dT%H%M%S");
-    let json_path = cli
-        .output
-        .join(format!("{}-{}.json", gpu.profile_key(), ts));
+    // CPU results must not carry a GPU profile key in their file name.
+    let key = if cli.cpu {
+        "cpu-reference".to_string()
+    } else {
+        gpu.profile_key()
+    };
+    let json_path = cli.output.join(format!("{}-{}.json", key, ts));
     std::fs::write(&json_path, report.to_json()?)
         .with_context(|| format!("writing {}", json_path.display()))?;
     println!("\nResults written to {}", json_path.display());
 
-    let md_path = cli.output.join(format!("{}-{}.md", gpu.profile_key(), ts));
+    let md_path = cli.output.join(format!("{}-{}.md", key, ts));
     std::fs::write(&md_path, report.to_markdown())
         .with_context(|| format!("writing {}", md_path.display()))?;
     println!("Markdown report: {}", md_path.display());
