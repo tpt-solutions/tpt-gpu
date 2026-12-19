@@ -5,6 +5,7 @@
 //! standard OpenAI client libraries:
 //!
 //! - `GET  /health`
+//! - `GET  /metrics` (Prometheus text format, requires the API key when set)
 //! - `GET  /v1/models`
 //! - `POST /v1/completions`
 //! - `POST /v1/chat/completions`
@@ -26,9 +27,8 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use tpt_gpu_runtime::{GpuInferenceEngine, LlmInference, Tokenizer};
@@ -94,12 +94,24 @@ enum ReadError {
     Io(std::io::Error),
 }
 
-/// Decrements the active-connection counter when a connection thread ends.
-struct ConnGuard(Arc<AtomicUsize>);
+use crate::metrics;
+
+/// Decrements the active-connection gauge when a connection thread ends.
+struct ConnGuard;
 
 impl Drop for ConnGuard {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
+        metrics::close_connection();
+    }
+}
+
+/// Records the handling time of one request when it goes out of scope, so every
+/// early return is counted.
+struct LatencyGuard(Instant);
+
+impl Drop for LatencyGuard {
+    fn drop(&mut self) {
+        metrics::record_latency(self.0.elapsed());
     }
 }
 
@@ -122,22 +134,19 @@ pub fn run(
     };
     eprintln!("tpt-serve: listening on http://{host}:{port} (api key auth {auth})");
     let api_key: Option<Arc<str>> = api_key.map(Arc::from);
-    // Only this accept loop increments the counter, so a load-then-add check
-    // cannot race with another increment.
-    let active = Arc::new(AtomicUsize::new(0));
-
     for accepted in listener.incoming() {
         let mut s = match accepted {
             Ok(s) => s,
             Err(_) => continue,
         };
-        if active.load(Ordering::Acquire) >= MAX_CONCURRENT_CONNS {
+        // Only this accept loop opens connections, so check-then-open cannot race.
+        if metrics::active_connections() >= MAX_CONCURRENT_CONNS {
             let _ = s.set_write_timeout(Some(WRITE_TIMEOUT));
             let _ = respond_error(&mut s, 503, "server busy, retry later");
             continue;
         }
-        active.fetch_add(1, Ordering::AcqRel);
-        let guard = ConnGuard(Arc::clone(&active));
+        metrics::open_connection();
+        let guard = ConnGuard;
         let st = Arc::clone(&state);
         let m = model_name.to_string();
         let key = api_key.clone();
@@ -264,6 +273,7 @@ fn handle_connection(
     model_name: &str,
     api_key: Option<&str>,
 ) -> std::io::Result<()> {
+    let _latency = LatencyGuard(Instant::now());
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
 
@@ -277,12 +287,14 @@ fn handle_connection(
     let is_health = req.method == "GET" && req.path == "/health";
     if let Some(key) = api_key {
         if !is_health && !is_authorized(&req, key) {
+            metrics::record_auth_failure();
             return respond_error(&mut stream, 401, "invalid or missing API key");
         }
     }
 
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/health") => write_json(&mut stream, &json!({ "status": "ok" }), 200, false),
+        ("GET", "/metrics") => write_text(&mut stream, 200, &metrics::render()),
         ("GET", "/v1/models") => respond_models(&mut stream, model_name),
         ("POST", "/v1/completions") => {
             handle_completion(&mut stream, state, model_name, &req.body, false)
@@ -409,6 +421,7 @@ fn handle_completion(
         return Ok(());
     }
 
+    metrics::add_generated_tokens(generated.len() as u64);
     let text_out = codec.decode(&generated);
 
     if stream_resp {
@@ -507,6 +520,7 @@ fn write_json(
     status: u16,
     _sse: bool,
 ) -> std::io::Result<()> {
+    metrics::record_status(status);
     let payload = serde_json::to_vec(body)?;
     let header = format!(
         "HTTP/1.1 {status} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -518,7 +532,20 @@ fn write_json(
     stream.flush()
 }
 
+fn write_text(stream: &mut TcpStream, status: u16, body: &str) -> std::io::Result<()> {
+    metrics::record_status(status);
+    let header = format!(
+        "HTTP/1.1 {status} {}\r\nContent-Type: text/plain; version=0.0.4; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        status_text(status),
+        body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(body.as_bytes())?;
+    stream.flush()
+}
+
 fn write_sse_headers(stream: &mut TcpStream) -> std::io::Result<()> {
+    metrics::record_status(200);
     let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
     stream.write_all(header.as_bytes())?;
     stream.flush()

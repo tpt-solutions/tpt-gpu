@@ -11,6 +11,7 @@
 //! variable (preferred, so it does not appear in process listings). A key is
 //! required whenever `--host` is not a loopback address.
 
+mod metrics;
 mod server;
 mod tokenizer;
 
