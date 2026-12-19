@@ -25,3 +25,4 @@ path = "src/bin/tpt.rs"
 
 [dependencies]
 tpt-gpu-script-core = { path = "../tpt-gpu-script-core", version = "0.1.0" }
+tpt-gpu-model-registry = { path = "../tpt-gpu-model-registry", version = "0.1.0" }

@@ -1,6 +1,7 @@
 pub mod ast;
 pub mod codegen;
 pub mod errors;
+pub mod interp;
 pub mod introspect;
 pub mod lexer;
 pub mod modules;

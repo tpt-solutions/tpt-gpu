@@ -15,7 +15,9 @@
 
 use std::{env, fs};
 
-use tpt_gpu_script_core::{compile_full, compile_str, introspect, modules, DocFormat};
+use tpt_gpu_script_core::{compile_full, compile_str, interp, introspect, modules, DocFormat};
+
+mod model_run;
 
 // ---------------------------------------------------------------------------
 // Main
@@ -38,6 +40,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("new") => cmd_new(args),
         Some("init") => cmd_init(),
         Some("check") => cmd_check(args),
+        Some("test") => cmd_test(args),
         Some("compile") => cmd_compile(args),
         Some("inspect") => cmd_inspect(args),
         Some("run") => cmd_run(args),
@@ -262,6 +265,70 @@ fn cmd_compat(args: &[String]) -> i32 {
 }
 
 // ---------------------------------------------------------------------------
+// test
+// ---------------------------------------------------------------------------
+
+/// `tpt test <file>`: run every `@test` function on the host interpreter.
+/// Exit 0 when all pass (skipped tests do not fail the run), 1 otherwise.
+fn cmd_test(args: &[String]) -> i32 {
+    let path = match args.get(2) {
+        Some(p) => p,
+        None => {
+            eprintln!("tpt test: missing <file>");
+            return 2;
+        }
+    };
+    let source = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("tpt test: cannot read `{path}`: {e}");
+            return 2;
+        }
+    };
+    let program = match compile_str(&source) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
+        }
+    };
+
+    let results = interp::run_tests(&program);
+    if results.is_empty() {
+        println!("no @test functions found in {path}");
+        return 0;
+    }
+
+    let (mut passed, mut failed, mut skipped) = (0usize, 0usize, 0usize);
+    for result in &results {
+        match &result.outcome {
+            interp::Outcome::Passed => {
+                passed += 1;
+                println!("test {} ... ok", result.name);
+            }
+            interp::Outcome::Failed(msg) => {
+                failed += 1;
+                println!("test {} ... FAILED", result.name);
+                println!("    {msg}");
+            }
+            interp::Outcome::Skipped(why) => {
+                skipped += 1;
+                println!("test {} ... skipped ({why})", result.name);
+            }
+        }
+    }
+    println!(
+        "\ntest result: {} passed, {failed} failed, {skipped} skipped",
+        passed
+    );
+    if failed > 0 {
+        1
+    } else {
+        0
+    }
+}
+
+// ---------------------------------------------------------------------------
 // check
 // ---------------------------------------------------------------------------
 
@@ -411,6 +478,10 @@ fn cmd_inspect(args: &[String]) -> i32 {
 // ---------------------------------------------------------------------------
 
 fn cmd_run(args: &[String]) -> i32 {
+    // `tpt run hf:<owner>/<repo>/<file>.gguf` downloads a model and serves it.
+    if let Some(spec) = args.get(2).filter(|s| s.starts_with("hf:")) {
+        return model_run::cmd_run_model(spec, &args[3..]);
+    }
     let path = match args.get(2) {
         Some(p) => p,
         None => {
@@ -768,9 +839,12 @@ fn print_help() {
     println!("    new <name>        Create a new TPT Script project");
     println!("    init              Initialize project in current directory");
     println!("    check <file>      Type-check without emitting output");
+    println!("    test <file>       Run @test functions on the host interpreter");
     println!("    compile <file>    Compile to Rust + TPTIR sources");
     println!("    inspect <op>      Print JSON schema for a built-in op");
     println!("    run <file>        Compile and show generated output");
+    println!("    run hf:<owner>/<repo>/<file>.gguf");
+    println!("                      Download a GGUF from HuggingFace and serve it (see tpt-serve)");
     println!("    ops               List all built-in operation names");
     println!("    modules           List all standard library modules");
     println!("    docs <op>         Print Markdown docs for a built-in op");
