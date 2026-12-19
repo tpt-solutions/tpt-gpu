@@ -126,6 +126,32 @@ jobs:
     - name: Test ROCm feature (skips gracefully when no GPU present)
       run: cargo test -p tpt-gpu-runtime --features rocm
 
+  vendor-metal:
+    # Metal exists only on macOS. These steps check that the backend compiles and
+    # that its tests pass without hardware. The backend is unverified on a real
+    # GPU (todo.md Phase 17, B8). Device::new_metal reports unsupported.
+    name: Metal backend (macOS, compile and tests without hardware)
+    runs-on: macos-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+    - name: Build with Metal feature
+      run: cargo build -p tpt-gpu-runtime --features metal
+    - name: Test Metal feature
+      run: cargo test -p tpt-gpu-runtime --features metal
+
+  examples:
+    # Runs the CI-checked examples and verifies their output (tools/run-examples.sh).
+    name: Examples (tpt test + measured CPU bench)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+    - name: Run examples
+      run: bash tools/run-examples.sh
+
   rtl-sim:
     name: RTL sim (layer1 ISA)
     runs-on: ubuntu-latest

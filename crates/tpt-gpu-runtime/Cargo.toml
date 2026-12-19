@@ -23,6 +23,10 @@ default = []
 # Enable real CUDA device backend (requires an NVIDIA GPU + CUDA driver/runtime).
 # Off by default so hardware-less `cargo test` uses the simulated path.
 cuda = ["tpt-gpu-primitives/cuda"]
+# Vendor backends. CI builds and tests these. ROCm and Metal are unverified on
+# hardware; their device constructors return "unsupported" (todo.md Phase 17, B8).
+rocm = ["tpt-gpu-primitives/rocm"]
+metal = ["tpt-gpu-primitives/metal"]
 
 [dev-dependencies]
 tpt-gpu-uir-adapter = { path = "../tpt-gpu-uir-adapter" }

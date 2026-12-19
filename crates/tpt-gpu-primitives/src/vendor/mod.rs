@@ -3,8 +3,12 @@
 //! Provides dispatch to vendor-optimized libraries (cuBLAS, ROCm, Metal)
 //! with automatic fallback to TPTIR kernels.
 
-pub mod cuda;
+// `dynlink` comes first and is `#[macro_use]` so the `sym!` macro is in scope
+// in the backend modules below. Without it the cuda and rocm features fail to
+// compile (todo.md Phase 17, CI vendor-backend job).
+#[macro_use]
 pub mod dynlink;
+pub mod cuda;
 pub mod metal;
 pub mod rocm;
 
