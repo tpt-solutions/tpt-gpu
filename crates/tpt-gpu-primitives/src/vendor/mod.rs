@@ -3,8 +3,9 @@
 //! Provides dispatch to vendor-optimized libraries (cuBLAS, ROCm, Metal)
 //! with automatic fallback to TPTIR kernels.
 
-pub mod cuda;
+#[macro_use]
 pub mod dynlink;
+pub mod cuda;
 pub mod metal;
 pub mod rocm;
 
