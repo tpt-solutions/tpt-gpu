@@ -673,8 +673,8 @@ Open, found during this work:
 
 **Context:** the batched-prefill timing test (`prefill_timing_batched_vs_serial`, `crates/tpt-gpu-runtime/src/inference.rs`) measures 1855 ms for a 128-token prompt on a 512-wide, 4-layer model. The scalar fallback GEMM appears to dominate. The timing is not yet profiled, so treat that as a hypothesis.
 
-- [ ] Profile `prefill_timing_batched_vs_serial` to confirm the GEMM share of prefill time before changing any kernel
-- [ ] Time the attention loop on its own; batch it only if it is a significant share
+- [x] Profile `prefill_timing_batched_vs_serial` to confirm the GEMM share of prefill time before changing any kernel. Result (release, temporary timers, reverted): batched prefill 1874 ms total; projections (`project`, all GEMMs) 1800 ms (96%); attention loop 62 ms (3%). The projections go through `GemmKernel::tptir_fallback_gemm` (`crates/tpt-gpu-primitives/src/kernels/gemm.rs`), which copies A, B and C to host memory on every call and runs a naive i-j-k loop with B read at stride `n` in the inner loop. Both are targets for the next task.
+- [x] Time the attention loop on its own. It is 3% of prefill, so batching it is not worth doing now.
 - [ ] Replace the scalar fallback GEMM (`crates/tpt-gpu-primitives/src/kernels/gemm.rs::tptir_fallback_gemm`) with a cache-blocked kernel; keep the scalar version as the test reference and assert both agree within tolerance
 - [ ] Decide whether to parallelise rows across threads; check the workspace dependency policy before adding a thread-pool crate
 - [ ] Record before/after numbers from the same ignored test in this section
