@@ -4,6 +4,7 @@
 //! exposing the subset of the OpenAI REST API needed to drive the runtime from
 //! standard OpenAI client libraries:
 //!
+//! - `GET  /health`
 //! - `GET  /v1/models`
 //! - `POST /v1/completions`
 //! - `POST /v1/chat/completions`
@@ -12,16 +13,36 @@
 //! responses are supported. Tokenization uses the model's real GGUF tokenizer
 //! (parsed by `tpt_gpu_runtime::Tokenizer`) when present, falling back to the
 //! placeholder [`WordTokenizer`] for models without one (e.g. TPTF files).
+//!
+//! Hardening (see `todo.md` Phase 17, B2):
+//! - Request headers are capped at [`MAX_HEADER_BYTES`] and bodies at
+//!   [`MAX_BODY_BYTES`]; oversized requests get 431 / 413 without buffering.
+//! - Chunked transfer encoding is rejected (501) instead of being mis-framed.
+//! - Socket read/write timeouts bound how long a slow client can hold a thread.
+//! - Concurrent connections are capped at [`MAX_CONCURRENT_CONNS`]; excess
+//!   connections receive 503 immediately.
+//! - An optional bearer token (`--api-key`) guards every route except `/health`.
+//! - A poisoned engine mutex is recovered rather than propagating a panic.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use tpt_gpu_runtime::{GpuInferenceEngine, LlmInference, Tokenizer};
 
 use crate::tokenizer::WordTokenizer;
+
+/// Maximum size of the request line plus headers, in bytes.
+pub const MAX_HEADER_BYTES: usize = 16 * 1024;
+/// Maximum accepted `Content-Length`, in bytes.
+pub const MAX_BODY_BYTES: usize = 1024 * 1024;
+/// Maximum number of connections served concurrently.
+pub const MAX_CONCURRENT_CONNS: usize = 64;
+const READ_TIMEOUT: Duration = Duration::from_secs(15);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Common interface implemented by both the real [`Tokenizer`] and the
 /// placeholder [`WordTokenizer`] so `handle_completion` can treat them uniformly.
@@ -48,20 +69,81 @@ impl TokenCodec for Tokenizer {
     }
 }
 
+/// A parsed HTTP request. Header names are lower-cased.
+#[derive(Debug)]
+struct Request {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Request {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// Why a request could not be read. `Status` maps to an HTTP error response.
+#[derive(Debug)]
+enum ReadError {
+    Status(u16, &'static str),
+    Io(std::io::Error),
+}
+
+/// Decrements the active-connection counter when a connection thread ends.
+struct ConnGuard(Arc<AtomicUsize>);
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Bind the server and handle connections until the process exits.
+///
+/// `api_key`, when set, requires `Authorization: Bearer <key>` on every route
+/// except `GET /health`.
 pub fn run(
     state: Arc<Mutex<GpuInferenceEngine>>,
     model_name: &str,
     host: &str,
     port: u16,
+    api_key: Option<String>,
 ) -> std::io::Result<()> {
     let listener = TcpListener::bind((host, port))?;
-    eprintln!("tpt-serve: listening on http://{host}:{port}");
-    for s in listener.incoming().flatten() {
+    let auth = if api_key.is_some() {
+        "enabled"
+    } else {
+        "disabled"
+    };
+    eprintln!("tpt-serve: listening on http://{host}:{port} (api key auth {auth})");
+    let api_key: Option<Arc<str>> = api_key.map(Arc::from);
+    // Only this accept loop increments the counter, so a load-then-add check
+    // cannot race with another increment.
+    let active = Arc::new(AtomicUsize::new(0));
+
+    for accepted in listener.incoming() {
+        let mut s = match accepted {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        if active.load(Ordering::Acquire) >= MAX_CONCURRENT_CONNS {
+            let _ = s.set_write_timeout(Some(WRITE_TIMEOUT));
+            let _ = respond_error(&mut s, 503, "server busy, retry later");
+            continue;
+        }
+        active.fetch_add(1, Ordering::AcqRel);
+        let guard = ConnGuard(Arc::clone(&active));
         let st = Arc::clone(&state);
         let m = model_name.to_string();
+        let key = api_key.clone();
         std::thread::spawn(move || {
-            if let Err(e) = handle_connection(s, &st, &m) {
+            let _guard = guard;
+            if let Err(e) = handle_connection(s, &st, &m, key.as_deref()) {
                 eprintln!("tpt-serve: connection error: {e}");
             }
         });
@@ -69,63 +151,146 @@ pub fn run(
     Ok(())
 }
 
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Read one request from the stream, enforcing the header and body limits.
+/// Returns `Ok(None)` if the peer closed the connection before sending anything.
+fn read_request(stream: &mut TcpStream) -> Result<Option<Request>, ReadError> {
+    let mut raw: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
+
+    let header_end = loop {
+        if let Some(pos) = find_subslice(&raw, b"\r\n\r\n") {
+            break pos;
+        }
+        if raw.len() >= MAX_HEADER_BYTES {
+            return Err(ReadError::Status(431, "request headers too large"));
+        }
+        let n = stream.read(&mut chunk).map_err(ReadError::Io)?;
+        if n == 0 {
+            return if raw.is_empty() {
+                Ok(None)
+            } else {
+                Err(ReadError::Status(400, "incomplete request headers"))
+            };
+        }
+        raw.extend_from_slice(&chunk[..n]);
+    };
+    if header_end > MAX_HEADER_BYTES {
+        return Err(ReadError::Status(431, "request headers too large"));
+    }
+
+    let head = std::str::from_utf8(&raw[..header_end])
+        .map_err(|_| ReadError::Status(400, "request headers are not valid UTF-8"))?;
+    let mut lines = head.split("\r\n");
+    let mut parts = lines.next().unwrap_or("").split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let path = parts.next().unwrap_or("").to_string();
+    if method.is_empty() || path.is_empty() {
+        return Err(ReadError::Status(400, "malformed request line"));
+    }
+
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
+        .collect();
+
+    if headers.iter().any(|(k, _)| k == "transfer-encoding") {
+        return Err(ReadError::Status(501, "transfer-encoding is not supported"));
+    }
+
+    let content_length = match headers.iter().find(|(k, _)| k == "content-length") {
+        None => 0,
+        Some((_, v)) => v
+            .parse::<usize>()
+            .map_err(|_| ReadError::Status(400, "invalid content-length"))?,
+    };
+    if content_length > MAX_BODY_BYTES {
+        return Err(ReadError::Status(413, "request body too large"));
+    }
+
+    // Bytes after the header block that arrived in the same read are body bytes.
+    let mut body: Vec<u8> = raw[header_end + 4..].to_vec();
+    body.truncate(content_length);
+    while body.len() < content_length {
+        let n = stream.read(&mut chunk).map_err(ReadError::Io)?;
+        if n == 0 {
+            return Err(ReadError::Status(400, "incomplete request body"));
+        }
+        let need = content_length - body.len();
+        body.extend_from_slice(&chunk[..n.min(need)]);
+    }
+
+    Ok(Some(Request {
+        method,
+        path,
+        headers,
+        body,
+    }))
+}
+
+/// Constant-time byte comparison so the key check does not leak its prefix length.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn is_authorized(req: &Request, key: &str) -> bool {
+    let Some(value) = req.header("authorization") else {
+        return false;
+    };
+    let token = match value.get(..7) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("bearer ") => &value[7..],
+        _ => return false,
+    };
+    constant_time_eq(token.trim().as_bytes(), key.as_bytes())
+}
+
+fn lock_engine(state: &Arc<Mutex<GpuInferenceEngine>>) -> MutexGuard<'_, GpuInferenceEngine> {
+    // A panic in one request must not take the whole server down; the engine
+    // state is still usable for the next request.
+    state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn handle_connection(
     mut stream: TcpStream,
     state: &Arc<Mutex<GpuInferenceEngine>>,
     model_name: &str,
+    api_key: Option<&str>,
 ) -> std::io::Result<()> {
-    let mut buf = [0u8; 8192];
-    let mut header = Vec::new();
-    loop {
-        let n = stream.read(&mut buf)?;
-        if n == 0 {
-            return Ok(());
-        }
-        header.extend_from_slice(&buf[..n]);
-        if header.windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
-        }
-        if header.len() > 4_000_000 {
-            break;
+    stream.set_read_timeout(Some(READ_TIMEOUT))?;
+    stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
+
+    let req = match read_request(&mut stream) {
+        Ok(Some(req)) => req,
+        Ok(None) => return Ok(()),
+        Err(ReadError::Status(code, msg)) => return respond_error(&mut stream, code, msg),
+        Err(ReadError::Io(e)) => return Err(e),
+    };
+
+    let is_health = req.method == "GET" && req.path == "/health";
+    if let Some(key) = api_key {
+        if !is_health && !is_authorized(&req, key) {
+            return respond_error(&mut stream, 401, "invalid or missing API key");
         }
     }
 
-    let header_text = String::from_utf8_lossy(&header).into_owned();
-    let sep = header_text.find("\r\n\r\n").unwrap_or(header_text.len());
-    let head = &header_text[..sep];
-    let mut body = header.split_off(sep + 4);
-
-    let content_length = head
-        .lines()
-        .find_map(|l| {
-            l.to_ascii_lowercase()
-                .strip_prefix("content-length:")
-                .map(|s| s.trim().parse::<usize>().unwrap_or(0))
-        })
-        .unwrap_or(0);
-    while body.len() < content_length {
-        let n = stream.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        body.extend_from_slice(&buf[..n]);
-    }
-    body.truncate(content_length);
-
-    let request_line = head.lines().next().unwrap_or("");
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let path = parts.next().unwrap_or("");
-
-    match (method, path) {
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/health") => write_json(&mut stream, &json!({ "status": "ok" }), 200, false),
         ("GET", "/v1/models") => respond_models(&mut stream, model_name),
         ("POST", "/v1/completions") => {
-            handle_completion(&mut stream, state, model_name, &body, false)
+            handle_completion(&mut stream, state, model_name, &req.body, false)
         }
         ("POST", "/v1/chat/completions") => {
-            handle_completion(&mut stream, state, model_name, &body, true)
+            handle_completion(&mut stream, state, model_name, &req.body, true)
         }
-        _ => respond_404(&mut stream),
+        _ => respond_error(&mut stream, 404, "not found"),
     }
 }
 
@@ -136,7 +301,10 @@ fn handle_completion(
     body: &[u8],
     chat: bool,
 ) -> std::io::Result<()> {
-    let req: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let req: Value = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(_) => return respond_error(stream, 400, "request body is not valid JSON"),
+    };
     let max_tokens = req
         .get("max_tokens")
         .and_then(|v| v.as_u64())
@@ -150,7 +318,7 @@ fn handle_completion(
         .to_string();
 
     let (vocab, real_tokenizer) = {
-        let st = state.lock().unwrap();
+        let st = lock_engine(state);
         (st.model_info().vocab_size, st.tokenizer().cloned())
     };
     // Use the model's real GGUF tokenizer when present; otherwise fall back to
@@ -209,7 +377,7 @@ fn handle_completion(
         write_sse_headers(stream)?;
     }
 
-    let mut engine = state.lock().unwrap();
+    let mut engine = lock_engine(state);
     let infer_result = engine.infer(&prompt_tokens, max_tokens, |tok_id| {
         generated.push(tok_id);
         if stream_resp {
@@ -306,9 +474,9 @@ fn respond_models(stream: &mut TcpStream, model_name: &str) -> std::io::Result<(
     write_json(stream, &body, 200, false)
 }
 
-fn respond_404(stream: &mut TcpStream) -> std::io::Result<()> {
-    let body = json!({ "error": { "message": "not found", "type": "invalid_request_error" } });
-    write_json(stream, &body, 404, false)
+fn respond_error(stream: &mut TcpStream, status: u16, message: &str) -> std::io::Result<()> {
+    let body = json!({ "error": { "message": message, "type": "invalid_request_error" } });
+    write_json(stream, &body, status, false)
 }
 
 fn now_secs() -> u64 {
@@ -322,9 +490,14 @@ fn status_text(status: u16) -> &'static str {
     match status {
         200 => "OK",
         400 => "Bad Request",
+        401 => "Unauthorized",
         404 => "Not Found",
+        413 => "Payload Too Large",
+        431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
-        _ => "OK",
+        501 => "Not Implemented",
+        503 => "Service Unavailable",
+        _ => "Unknown",
     }
 }
 
@@ -362,4 +535,145 @@ fn write_sse_chunk(stream: &mut TcpStream, chunk: &Value) -> std::io::Result<()>
 fn write_sse_done(stream: &mut TcpStream) -> std::io::Result<()> {
     stream.write_all(b"data: [DONE]\n\n")?;
     stream.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{Shutdown, TcpListener};
+
+    /// Send `raw` over a loopback connection and parse it with `read_request`.
+    fn parse(raw: Vec<u8>) -> Result<Option<Request>, ReadError> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::thread::spawn(move || {
+            let mut c = TcpStream::connect(addr).unwrap();
+            let _ = c.write_all(&raw);
+            let _ = c.shutdown(Shutdown::Write);
+            // Hold the socket open briefly so the server can finish reading.
+            std::thread::sleep(Duration::from_millis(200));
+        });
+        let (mut server_side, _) = listener.accept().unwrap();
+        server_side
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let result = read_request(&mut server_side);
+        client.join().unwrap();
+        result
+    }
+
+    fn status_of(result: Result<Option<Request>, ReadError>) -> u16 {
+        match result {
+            Err(ReadError::Status(code, _)) => code,
+            other => panic!("expected an HTTP error status, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_simple_get() {
+        let req = parse(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n".to_vec())
+            .unwrap()
+            .unwrap();
+        assert_eq!(req.method, "GET");
+        assert_eq!(req.path, "/health");
+        assert_eq!(req.header("host"), Some("x"));
+        assert!(req.body.is_empty());
+    }
+
+    #[test]
+    fn parses_post_body_of_declared_length() {
+        let req =
+            parse(b"POST /v1/completions HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello".to_vec())
+                .unwrap()
+                .unwrap();
+        assert_eq!(req.body, b"hello");
+    }
+
+    #[test]
+    fn oversized_header_is_rejected_with_431_not_panic() {
+        // Headers that never terminate: previously this could panic in split_off.
+        let mut raw = b"GET / HTTP/1.1\r\nX-Pad: ".to_vec();
+        raw.extend(std::iter::repeat_n(b'a', MAX_HEADER_BYTES + 1024));
+        assert_eq!(status_of(parse(raw)), 431);
+    }
+
+    #[test]
+    fn oversized_content_length_is_rejected_with_413_before_reading_body() {
+        let raw = format!(
+            "POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            MAX_BODY_BYTES + 1
+        );
+        assert_eq!(status_of(parse(raw.into_bytes())), 413);
+    }
+
+    #[test]
+    fn invalid_content_length_is_400() {
+        assert_eq!(
+            status_of(parse(
+                b"POST / HTTP/1.1\r\nContent-Length: abc\r\n\r\n".to_vec()
+            )),
+            400
+        );
+    }
+
+    #[test]
+    fn chunked_encoding_is_rejected_with_501() {
+        assert_eq!(
+            status_of(parse(
+                b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec()
+            )),
+            501
+        );
+    }
+
+    #[test]
+    fn truncated_body_is_400() {
+        assert_eq!(
+            status_of(parse(
+                b"POST / HTTP/1.1\r\nContent-Length: 10\r\n\r\nabc".to_vec()
+            )),
+            400
+        );
+    }
+
+    #[test]
+    fn non_utf8_headers_are_400() {
+        let mut raw = b"GET / HTTP/1.1\r\nX-Bad: ".to_vec();
+        raw.push(0xff);
+        raw.extend_from_slice(b"\r\n\r\n");
+        assert_eq!(status_of(parse(raw)), 400);
+    }
+
+    #[test]
+    fn empty_connection_is_none() {
+        assert!(parse(Vec::new()).unwrap().is_none());
+    }
+
+    #[test]
+    fn bearer_auth_accepts_only_the_exact_key() {
+        let mk = |auth: &str| Request {
+            method: "GET".into(),
+            path: "/v1/models".into(),
+            headers: vec![("authorization".into(), auth.into())],
+            body: Vec::new(),
+        };
+        assert!(is_authorized(&mk("Bearer secret"), "secret"));
+        assert!(is_authorized(&mk("bearer secret"), "secret"));
+        assert!(!is_authorized(&mk("Bearer wrong"), "secret"));
+        assert!(!is_authorized(&mk("Basic secret"), "secret"));
+        assert!(!is_authorized(&mk(""), "secret"));
+        let no_header = Request {
+            method: "GET".into(),
+            path: "/".into(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        };
+        assert!(!is_authorized(&no_header, "secret"));
+    }
+
+    #[test]
+    fn find_subslice_locates_header_terminator() {
+        assert_eq!(find_subslice(b"abc\r\n\r\ndef", b"\r\n\r\n"), Some(3));
+        assert_eq!(find_subslice(b"abc", b"\r\n\r\n"), None);
+    }
 }
