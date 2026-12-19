@@ -26,3 +26,7 @@ path = "src/bin/tpt.rs"
 [dependencies]
 tpt-gpu-script-core = { path = "../tpt-gpu-script-core", version = "0.1.0" }
 tpt-gpu-model-registry = { path = "../tpt-gpu-model-registry", version = "0.1.0" }
+
+[dev-dependencies]
+# Used by tests/tptir_lowering.rs to check emitted TPTIR with the layer3 parser.
+tpt-gpu-compiler = { path = "../tpt-gpu-compiler" }

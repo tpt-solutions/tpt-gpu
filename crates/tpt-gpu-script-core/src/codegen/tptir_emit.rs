@@ -11,11 +11,15 @@
 /// ```
 ///
 /// # TPTIR conventions used
-/// - Functions: `func @name(%p: type, ...) -> ret_type { ^entry: ... }`
+/// - Functions: `func.func @name(%p: type, ...) attributes {tptir.kernel} { ^entry: ... }`
+///   (the declared return type is kept as a `; returns` comment)
 /// - Tensor params: `memref<*x*xf32, global>` (symbolic dims → `*`)
-/// - `tpt.xxx(a, b, c)` → `tpt.xxx %a, %b, %c {named_key = val, ...}`
+/// - `tpt.xxx(a, b, c)` → `tptir.xxx(%a, %b, %c)`; named arguments are an error
+/// - Literals → `tptir.constant V : T`
 /// - `let x = expr` → SSA binding `%x = ...`
-/// - `return expr` → `tpt.return %val`
+/// - `return expr` → `tptir.return %val`
+/// - Every emitted operation is checked by the layer3 parser, which rejects
+///   names it does not know (e.g. `tpt.zeros`) with a line number.
 /// - Integer arithmetic:  `addi`, `subi`, `muli`, `divi`, `remi`
 /// - Float arithmetic:    `addf`, `subf`, `mulf`, `divf`, `remf`
 ///   (operand types are not yet tracked; the default is float ops for
@@ -122,11 +126,15 @@ impl TptIrEmitter {
             .map(|t| format!(" -> {}", self.tptir_type(t)))
             .unwrap_or_default();
 
+        if !ret_ty.is_empty() {
+            // The TPTIR function header carries no result types; keep the
+            // declared return type as a comment so it is not lost.
+            s.push_str(&format!("; returns{ret_ty}\n"));
+        }
         s.push_str(&format!(
-            "func @{}({}){} {{\n",
+            "func.func @{}({}) attributes {{tptir.kernel}} {{\n",
             f.name,
-            params.join(", "),
-            ret_ty
+            params.join(", ")
         ));
         s.push_str("^entry:\n");
 
@@ -137,7 +145,7 @@ impl TptIrEmitter {
         // Implicit return if the body has no explicit one
         let has_return = f.body.stmts.iter().any(|st| matches!(st, Stmt::Return(_)));
         if !has_return {
-            s.push_str("  tpt.return\n");
+            s.push_str("  tptir.return\n");
         }
 
         s.push_str("}\n");
@@ -168,6 +176,11 @@ impl TptIrEmitter {
                     self.locals.insert(l.name.clone(), rhs);
                     return String::new();
                 }
+                if rhs.starts_with(';') {
+                    // The right-hand side could not be lowered; keep only the
+                    // error comment so the line is not a malformed binding.
+                    return format!("  {rhs}\n");
+                }
                 self.locals.insert(l.name.clone(), ssa.clone());
                 format!("  {ssa} = {rhs}\n")
             }
@@ -175,9 +188,9 @@ impl TptIrEmitter {
             Stmt::Return(r) => match &r.value {
                 Some(e) => {
                     let val = self.emit_expr_val(e);
-                    format!("  tpt.return {val}\n")
+                    format!("  tptir.return {val}\n")
                 }
-                None => "  tpt.return\n".to_string(),
+                None => "  tptir.return\n".to_string(),
             },
 
             Stmt::Expr(e) => {
@@ -203,9 +216,9 @@ impl TptIrEmitter {
     fn emit_expr_rhs(&mut self, expr: &Expr) -> String {
         match &expr.kind {
             // Literals → TPTIR constant ops
-            ExprKind::IntLit(n) => format!("constant {n} : i64"),
-            ExprKind::FloatLit(f) => format!("constant {f} : f64"),
-            ExprKind::BoolLit(b) => format!("constant {} : i1", if *b { 1 } else { 0 }),
+            ExprKind::IntLit(n) => format!("tptir.constant {n} : i64"),
+            ExprKind::FloatLit(f) => format!("tptir.constant {f} : f64"),
+            ExprKind::BoolLit(b) => format!("tptir.constant {} : i1", if *b { 1 } else { 0 }),
 
             // Ident: SSA alias (handled in emit_stmt above, but also here as fallback)
             ExprKind::Ident(name) => self.resolve(name),
@@ -222,7 +235,7 @@ impl TptIrEmitter {
             ExprKind::BinaryOp { op, left, right } => {
                 let lv = self.emit_expr_val(left);
                 let rv = self.emit_expr_val(right);
-                format!("{} {lv}, {rv}", tptir_binop(op))
+                format!("tptir.{}({lv}, {rv})", tptir_binop(op))
             }
 
             // `tpt.xxx(pos_args, named_key=val)` → `tpt.xxx %a, %b {key = val}`
@@ -347,7 +360,10 @@ impl TptIrEmitter {
         }
     }
 
-    /// Emit a `tpt.<fn_name>` operation (no LHS).
+    /// Emit a `tptir.<fn_name>(...)` operation (no LHS).
+    ///
+    /// TPTIR operations take positional SSA operands only, so named arguments
+    /// have no encoding. They are reported as an error rather than dropped.
     fn emit_tpt_op(&mut self, fn_name: &str, args: &[CallArg]) -> String {
         let pos_args: Vec<String> = args
             .iter()
@@ -360,26 +376,15 @@ impl TptIrEmitter {
             })
             .collect();
 
-        let named_attrs: Vec<String> = args
-            .iter()
-            .filter_map(|a| {
-                if let CallArg::Named { name, value, .. } = a {
-                    Some(format!("{name} = {}", self.emit_expr_val(value)))
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let has_named = args.iter().any(|a| matches!(a, CallArg::Named { .. }));
+        if has_named {
+            let msg =
+                format!("named arguments to tpt.{fn_name} are not supported in TPTIR lowering");
+            self.errors.push(msg.clone());
+            return format!("; ERROR: {msg}");
+        }
 
-        let mut op = format!("tpt.{fn_name}");
-        if !pos_args.is_empty() {
-            op.push(' ');
-            op.push_str(&pos_args.join(", "));
-        }
-        if !named_attrs.is_empty() {
-            op.push_str(&format!(" {{{}}}", named_attrs.join(", ")));
-        }
-        op
+        format!("tptir.{fn_name}({})", pos_args.join(", "))
     }
 
     fn emit_args_as_values(&mut self, args: &[CallArg]) -> Vec<String> {
@@ -553,16 +558,16 @@ mod tests {
                  return r \
              }",
         );
-        assert!(out.contains("func @relu_kernel"), "{out}");
+        assert!(out.contains("func.func @relu_kernel"), "{out}");
         assert!(out.contains("%x: memref<*x*xf32, global>"), "{out}");
-        assert!(out.contains("tpt.relu"), "{out}");
-        assert!(out.contains("tpt.return"), "{out}");
+        assert!(out.contains("tptir.relu(%x)"), "{out}");
+        assert!(out.contains("tptir.return"), "{out}");
     }
 
     #[test]
     fn test_host_fn_not_emitted() {
         let out = tptir_emit("fn host(x: f32) -> f32 { return x }");
-        assert!(!out.contains("func @host"), "{out}");
+        assert!(!out.contains("func.func @host"), "{out}");
         assert!(out.contains("no GPU kernel functions found"), "{out}");
     }
 
@@ -596,10 +601,18 @@ fn attn(q: Tensor[f32, b, h], k: Tensor[f32, b, h]) { }
     }
 
     #[test]
-    fn test_tpt_op_with_named_args() {
-        let out = tptir_emit("@requires_gpu(true) fn k() { let z = tpt.zeros([4, 4], dtype=f32) }");
-        assert!(out.contains("tpt.zeros"), "{out}");
-        assert!(out.contains("dtype = f32"), "{out}");
+    fn test_tpt_op_with_named_args_is_an_error() {
+        let prog =
+            compile_str("@requires_gpu(true) fn k() { let z = tpt.zeros([4, 4], dtype=f32) }")
+                .expect("compile_str");
+        let mut emitter = TptIrEmitter::new();
+        let out = emitter.emit_program(&prog);
+        assert!(!out.contains("dtype = f32"), "{out}");
+        let errors = emitter.take_errors();
+        assert!(
+            errors.iter().any(|e| e.contains("named arguments")),
+            "{errors:?}"
+        );
     }
 
     #[test]
@@ -610,8 +623,8 @@ fn attn(q: Tensor[f32, b, h], k: Tensor[f32, b, h]) { }
              }",
         );
         // Bare call should not have an `= ` assignment
-        assert!(out.contains("tpt.gemm %a, %b, %c"), "{out}");
-        assert!(!out.contains("= tpt.gemm"), "{out}");
+        assert!(out.contains("tptir.gemm(%a, %b, %c)"), "{out}");
+        assert!(!out.contains("= tptir.gemm"), "{out}");
     }
 
     #[test]
@@ -623,16 +636,16 @@ fn attn(q: Tensor[f32, b, h], k: Tensor[f32, b, h]) { }
 @requires_tensor_cores(true)
 @min_vram_gb(8)
 fn matmul(a: Tensor[f32, m, k], b: Tensor[f32, k, n]) -> Tensor[f32, m, n] {
-    let result = tpt.zeros([m, n], dtype=f32)
+    let result = tpt.zeros([m, n])
     tpt.gemm(a, b, result)
     return result
 }
 "#;
         let out = tptir_emit(src);
-        assert!(out.contains("func @matmul"), "{out}");
-        assert!(out.contains("%result = tpt.zeros"), "{out}");
-        assert!(out.contains("tpt.gemm %a, %b, %result"), "{out}");
-        assert!(out.contains("tpt.return %result"), "{out}");
+        assert!(out.contains("func.func @matmul"), "{out}");
+        assert!(out.contains("%result = tptir.zeros([%m, %n])"), "{out}");
+        assert!(out.contains("tptir.gemm(%a, %b, %result)"), "{out}");
+        assert!(out.contains("tptir.return %result"), "{out}");
         assert!(out.contains("; @requires_tensor_cores"), "{out}");
     }
 
@@ -643,8 +656,8 @@ fn matmul(a: Tensor[f32, m, k], b: Tensor[f32, k, n]) -> Tensor[f32, m, n] {
 @requires_gpu(true) fn k2(x: Tensor[f32, n]) -> Tensor[f32, n] { return x }
 "#;
         let out = tptir_emit(src);
-        assert!(out.contains("func @k1"), "{out}");
-        assert!(out.contains("func @k2"), "{out}");
+        assert!(out.contains("func.func @k1"), "{out}");
+        assert!(out.contains("func.func @k2"), "{out}");
     }
 
     #[test]
@@ -657,6 +670,6 @@ fn matmul(a: Tensor[f32, m, k], b: Tensor[f32, k, n]) -> Tensor[f32, m, n] {
              }",
         );
         // return should reference %x (the resolved alias), not %y
-        assert!(out.contains("tpt.return %x"), "{out}");
+        assert!(out.contains("tptir.return %x"), "{out}");
     }
 }
