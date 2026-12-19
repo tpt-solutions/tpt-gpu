@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::report::BenchReport;
+use crate::report::{BenchReport, TIMING_MEASURED};
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -84,6 +84,10 @@ pub fn build_scorecards(reports: &[BenchReport]) -> Vec<GpuScorecard> {
     let mut by_gpu: HashMap<String, GpuAccum> = HashMap::new();
 
     for report in reports {
+        // Simulated timings are estimates, not measurements; never rank them.
+        if report.timing_source != TIMING_MEASURED {
+            continue;
+        }
         let entry = by_gpu
             .entry(report.gpu_model.clone())
             .or_insert_with(|| (0, String::new(), 0, 0, HashMap::new()));
@@ -316,4 +320,50 @@ pub fn update_benchmarks_md(path: &Path, scorecards: &[GpuScorecard]) -> Result<
 
     std::fs::write(path, &updated).with_context(|| format!("writing {}", path.display()))?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::correctness::CorrectnessResult;
+    use crate::report::{BenchRun, TIMING_SIMULATED};
+
+    fn run(time_ms: f64) -> BenchRun {
+        BenchRun::new(
+            "gemm-test".into(),
+            "gemm".into(),
+            serde_json::json!({}),
+            2_000_000_000,
+            time_ms,
+            Some(1.0),
+            Some("test".into()),
+            CorrectnessResult::passed(0.0, 1e-3),
+        )
+    }
+
+    #[test]
+    fn simulated_reports_are_excluded_from_scoreboard() {
+        let mut sim = BenchReport::build("Test GPU", None, vec![run(1.0)]);
+        sim.timing_source = TIMING_SIMULATED.to_string();
+        let mut measured = BenchReport::build("Test GPU", None, vec![run(2.0)]);
+        measured.timing_source = TIMING_MEASURED.to_string();
+
+        let cards = build_scorecards(&[sim, measured.clone()]);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].run_count, 1, "only the measured report may count");
+
+        // A report whose only input is simulated must produce no scorecard at all.
+        let mut only_sim = BenchReport::build("Other GPU", None, vec![run(1.0)]);
+        only_sim.timing_source = TIMING_SIMULATED.to_string();
+        assert!(build_scorecards(&[only_sim]).is_empty());
+    }
+
+    #[test]
+    fn reports_without_timing_source_default_to_simulated() {
+        let mut json: serde_json::Value =
+            serde_json::to_value(BenchReport::build("X", None, vec![run(1.0)])).unwrap();
+        json.as_object_mut().unwrap().remove("timing_source");
+        let parsed: BenchReport = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed.timing_source, TIMING_SIMULATED);
+    }
 }

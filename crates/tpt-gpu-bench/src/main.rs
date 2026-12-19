@@ -88,7 +88,11 @@ fn main() -> Result<()> {
     let profile = resolver.load(&gpu)?;
 
     let cases = config::expand(&cfg);
-    println!("Expanding workloads → {} cases\n", cases.len());
+    println!("Expanding workloads → {} cases", cases.len());
+    println!(
+        "NOTE: timings are SIMULATED (FLOP count ÷ reference throughput). GFLOPS and \
+         efficiency are estimates, not hardware measurements.\n"
+    );
 
     let mut runs = Vec::with_capacity(cases.len());
     let mut contribute_entries: HashMap<String, baseline::ProfileEntry> = HashMap::new();
@@ -190,6 +194,13 @@ fn main() -> Result<()> {
 
     // --contribute
     if cli.contribute {
+        // Simulated times must never become tuning baselines.
+        if report.timing_source != report::TIMING_MEASURED {
+            bail!(
+                "--contribute refused: this run's timings are simulated. Tuning profiles \
+                 must come from measured runs."
+            );
+        }
         let profile_path = resolver.write_candidate(&gpu, contribute_entries)?;
         println!(
             "\n--contribute: profile written to {}\n\

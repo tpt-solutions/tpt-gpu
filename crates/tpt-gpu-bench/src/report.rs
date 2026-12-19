@@ -60,11 +60,25 @@ impl BenchRun {
     }
 }
 
+/// Timing came from the FLOP-based estimator in `main.rs::simulate_kernel`.
+/// These numbers are NOT hardware measurements.
+pub const TIMING_SIMULATED: &str = "simulated";
+/// Timing came from a real measurement on hardware or the real CPU fallback.
+pub const TIMING_MEASURED: &str = "measured";
+
+fn default_timing_source() -> String {
+    // Reports written before the field existed were all simulated.
+    TIMING_SIMULATED.to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BenchReport {
     pub timestamp: String,
     pub gpu_model: String,
     pub user_label: Option<String>,
+    /// `"simulated"` or `"measured"`. Only measured reports may enter the scoreboard.
+    #[serde(default = "default_timing_source")]
+    pub timing_source: String,
     pub runs: Vec<BenchRun>,
     pub summary: ReportSummary,
 }
@@ -126,6 +140,9 @@ impl BenchReport {
             timestamp: Utc::now().to_rfc3339(),
             gpu_model: gpu_model.to_string(),
             user_label: user_label.map(str::to_string),
+            // Every run currently comes from `simulate_kernel`; update this when a
+            // real timing path is wired in.
+            timing_source: TIMING_SIMULATED.to_string(),
             summary: ReportSummary {
                 total,
                 valid,
@@ -147,6 +164,13 @@ impl BenchReport {
             self.user_label.as_deref().unwrap_or(&self.gpu_model)
         ));
         out.push_str(&format!("**GPU:** {}  \n", self.gpu_model));
+        if self.timing_source != TIMING_MEASURED {
+            out.push_str(
+                "> **SIMULATED TIMING.** Times are estimated from FLOP count at a reference \
+                 throughput. GFLOPS and efficiency are not hardware measurements and are \
+                 excluded from the community scoreboard.\n\n",
+            );
+        }
         out.push_str(&format!("**Timestamp:** {}  \n\n", self.timestamp));
         out.push_str(&format!(
             "**Summary:** {}/{} valid ({} correctness failures)\n\n",
