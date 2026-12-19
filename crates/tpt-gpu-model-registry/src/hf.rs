@@ -173,5 +173,8 @@ fn https_agent() -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .unversioned_rustls_crypto_provider(std::sync::Arc::new(tpt_crypto_rustls::provider()))
         .build();
-    ureq::Agent::config_builder().tls_config(tls).build().new_agent()
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .build()
+        .new_agent()
 }
