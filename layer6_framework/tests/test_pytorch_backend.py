@@ -78,6 +78,7 @@ class TestTptrTorchTensor:
 
     def test_tensor_from_numpy(self):
         import numpy as np
+
         from tptr.pytorch.tensor import TptrTorchTensor
         arr = np.ones((3, 4), dtype="float32")
         t = TptrTorchTensor.from_numpy(arr)
@@ -92,6 +93,7 @@ class TestTptrTorchTensor:
 
     def test_tensor_copy_from_host(self):
         import numpy as np
+
         from tptr.pytorch.tensor import TptrTorchTensor
         from tptr.tensor import float32
         t = TptrTorchTensor((3, 4), float32)
@@ -101,6 +103,7 @@ class TestTptrTorchTensor:
 
     def test_tensor_with_data(self):
         import numpy as np
+
         from tptr.pytorch.tensor import TptrTorchTensor
         arr = np.ones((3, 4), dtype="float32")
         data = arr.tobytes()
