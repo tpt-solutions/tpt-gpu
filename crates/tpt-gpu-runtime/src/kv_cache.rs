@@ -73,6 +73,24 @@ impl KvCache {
         }
     }
 
+    /// Write one token's K and V for `layer` at absolute position `pos`.
+    ///
+    /// Unlike [`KvCache::append`] this does not move `seq_len`. Batched prefill
+    /// writes many positions across all layers, then calls [`KvCache::advance`].
+    /// `pos` must be below `context_len`.
+    pub fn write_at(&mut self, layer: usize, pos: usize, k_row: &[f32], v_row: &[f32]) {
+        debug_assert!(pos < self.context_len, "write_at past context_len");
+        let row = self.num_kv_heads * self.head_dim;
+        let start = pos * row;
+        self.keys[layer][start..start + row].copy_from_slice(&k_row[..row]);
+        self.values[layer][start..start + row].copy_from_slice(&v_row[..row]);
+    }
+
+    /// Advance `seq_len` by `n` tokens after their K/V were written with [`KvCache::write_at`].
+    pub fn advance(&mut self, n: usize) {
+        self.seq_len += n;
+    }
+
     /// Return the valid slice of K vectors for `layer` as `[seq_len, row_size]` data.
     pub fn get_k(&self, layer: usize) -> &[f32] {
         let row_size = self.num_kv_heads * self.head_dim;

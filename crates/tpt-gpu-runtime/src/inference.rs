@@ -999,6 +999,220 @@ impl GpuInferenceEngine {
 }
 
 impl GpuInferenceEngine {
+    /// Load `tokens` into the KV cache, starting at the current `seq_len`.
+    ///
+    /// Returns `Ok(false)` if cancelled. When the tokens fit in the context window
+    /// they run as one batch: every projection is a single GEMM over all rows,
+    /// and attention is causal per row. Otherwise they run one token at a time,
+    /// because eviction must happen between tokens.
+    fn prefill(&mut self, tokens: &[u32]) -> TptrResult<bool> {
+        if tokens.is_empty() {
+            return Ok(true);
+        }
+        if self.kv_cache.seq_len + tokens.len() > self.kv_cache.context_len() {
+            for &t in tokens {
+                if self.forward_logits(t)?.is_none() {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        self.prefill_batch(tokens)
+    }
+
+    /// Batched prefill for tokens that fit without eviction. See [`Self::prefill`].
+    fn prefill_batch(&mut self, tokens: &[u32]) -> TptrResult<bool> {
+        let n = tokens.len();
+        let base = self.kv_cache.seq_len;
+        let h = self.info.hidden_dim as usize;
+        let nh = self.info.num_heads.max(1) as usize;
+        let nkv = self.info.num_kv_heads.max(1) as usize;
+        let hd = h / nh;
+        let ffn = self.info.ffn_dim as usize;
+        let qk = nh * hd;
+        let kv_row = nkv * hd;
+        let scale = Some(1.0 / (hd as f32).sqrt());
+
+        let idx = tokens_to_index_buffer(tokens)?;
+        let hidden0 = self.pool.checkout_2d(n, h)?;
+        let hidden = self
+            .embed_k
+            .execute_into(&self.weights.embed_table, &idx, Some(hidden0))
+            .map_err(launch_err)?;
+        let mut hidden = reshape_to_2d(hidden, n, h)?;
+
+        for layer_idx in 0..self.info.num_layers as usize {
+            if *self.cancelled.lock().unwrap() {
+                return Ok(false);
+            }
+            let bits = self
+                .info
+                .per_layer_bits
+                .get(layer_idx)
+                .copied()
+                .unwrap_or(0);
+            let layer = &self.weights.layers[layer_idx];
+
+            // Pre-attention norm and Q/K/V projections, each one GEMM over all rows.
+            let normed = self.pool.checkout_2d(n, h)?;
+            let normed = self
+                .rmsnorm_k
+                .execute_into(&hidden, &layer.norm1, Some(normed))
+                .map_err(launch_err)?;
+            let normed = reshape_to_2d(normed, n, h)?;
+            let q = project(
+                &self.gemm_k,
+                &self.quant_gemm_k,
+                &mut self.pool,
+                &normed,
+                &layer.q_proj,
+                bits,
+                layer_idx,
+            )?;
+            let k = project(
+                &self.gemm_k,
+                &self.quant_gemm_k,
+                &mut self.pool,
+                &normed,
+                &layer.k_proj,
+                bits,
+                layer_idx,
+            )?;
+            let v = project(
+                &self.gemm_k,
+                &self.quant_gemm_k,
+                &mut self.pool,
+                &normed,
+                &layer.v_proj,
+                bits,
+                layer_idx,
+            )?;
+            self.pool.release(normed);
+
+            // RoPE per row at its absolute position, then cache K/V at that position.
+            let mut q_vec = buf_to_vec(&q);
+            let mut k_vec = buf_to_vec(&k);
+            let v_vec = buf_to_vec(&v);
+            let rope_cfg = self.rope_config.as_ref().ok_or_else(|| {
+                TptrError::new(
+                    ErrorCode::InternalError,
+                    format!("rope_config unset for arch {}", self.info.arch),
+                )
+            })?;
+            for i in 0..n {
+                apply_rope(
+                    &mut q_vec[i * qk..(i + 1) * qk],
+                    &mut k_vec[i * kv_row..(i + 1) * kv_row],
+                    base + i,
+                    rope_cfg,
+                );
+            }
+            for i in 0..n {
+                self.kv_cache.write_at(
+                    layer_idx,
+                    base + i,
+                    &k_vec[i * kv_row..(i + 1) * kv_row],
+                    &v_vec[i * kv_row..(i + 1) * kv_row],
+                );
+            }
+            self.pool.release(q);
+            self.pool.release(k);
+            self.pool.release(v);
+
+            // Causal attention: row i sees cache positions 0..=base+i.
+            let mut attn_all = vec![0.0f32; n * qk];
+            for i in 0..n {
+                let len = base + i + 1;
+                let k_full =
+                    expand_kv_heads(self.kv_cache.get_k_at(layer_idx, len), len, kv_row, qk);
+                let v_full =
+                    expand_kv_heads(self.kv_cache.get_v_at(layer_idx, len), len, kv_row, qk);
+                let k_cache = vec_to_buf_pool(k_full, len, qk, &mut self.pool)?;
+                let v_cache = vec_to_buf_pool(v_full, len, qk, &mut self.pool)?;
+                let q_row =
+                    vec_to_buf_pool(q_vec[i * qk..(i + 1) * qk].to_vec(), 1, qk, &mut self.pool)?;
+                let out_row = self.pool.checkout_2d(1, qk)?;
+                let out_row = self
+                    .attn_k
+                    .execute_into(&q_row, &k_cache, &v_cache, scale, None, Some(out_row))
+                    .map_err(launch_err)?;
+                attn_all[i * qk..(i + 1) * qk].copy_from_slice(&buf_to_vec(&out_row)[..qk]);
+                self.pool.release(k_cache);
+                self.pool.release(v_cache);
+                self.pool.release(q_row);
+                self.pool.release(out_row);
+            }
+
+            // Output projection and residual, batched.
+            let attn_buf = vec_to_buf_pool(attn_all, n, qk, &mut self.pool)?;
+            let o = project(
+                &self.gemm_k,
+                &self.quant_gemm_k,
+                &mut self.pool,
+                &attn_buf,
+                &layer.o_proj,
+                bits,
+                layer_idx,
+            )?;
+            self.pool.release(attn_buf);
+            let mut new_hidden = self.pool.checkout_2d(n, h)?;
+            elementwise_add_into(&hidden, &o, n * h, &mut new_hidden);
+            self.pool.release(hidden);
+            self.pool.release(o);
+            hidden = new_hidden;
+
+            // Pre-FFN norm and SwiGLU, batched.
+            let normed2 = self.pool.checkout_2d(n, h)?;
+            let normed2 = self
+                .rmsnorm_k
+                .execute_into(&hidden, &layer.norm2, Some(normed2))
+                .map_err(launch_err)?;
+            let normed2 = reshape_to_2d(normed2, n, h)?;
+            let gate = project(
+                &self.gemm_k,
+                &self.quant_gemm_k,
+                &mut self.pool,
+                &normed2,
+                &layer.gate_proj,
+                bits,
+                layer_idx,
+            )?;
+            let up = project(
+                &self.gemm_k,
+                &self.quant_gemm_k,
+                &mut self.pool,
+                &normed2,
+                &layer.up_proj,
+                bits,
+                layer_idx,
+            )?;
+            self.pool.release(normed2);
+            let mut mid = self.pool.checkout_2d(n, ffn)?;
+            swiglu_host_into(&gate, &up, n * ffn, &mut mid);
+            self.pool.release(gate);
+            self.pool.release(up);
+            let down = project(
+                &self.gemm_k,
+                &self.quant_gemm_k,
+                &mut self.pool,
+                &mid,
+                &layer.down_proj,
+                bits,
+                layer_idx,
+            )?;
+            self.pool.release(mid);
+            let mut new_hidden = self.pool.checkout_2d(n, h)?;
+            elementwise_add_into(&hidden, &down, n * h, &mut new_hidden);
+            self.pool.release(hidden);
+            self.pool.release(down);
+            hidden = new_hidden;
+        }
+
+        self.pool.release(hidden);
+        self.kv_cache.advance(n);
+        Ok(true)
+    }
+
     /// Generate up to `max_new_tokens` tokens with caller-supplied sampling options.
     ///
     /// `callback` receives each token as it is generated and returns `true` to
@@ -1029,10 +1243,8 @@ impl GpuInferenceEngine {
         // starts decoding. Prefill is one token per pass for now; processing the
         // whole prompt in one pass is a future optimisation.
         let (prompt, last) = tokens.split_at(tokens.len() - 1);
-        for &t in prompt {
-            if *self.cancelled.lock().unwrap() || self.forward_logits(t)?.is_none() {
-                return Ok(());
-            }
+        if !self.prefill(prompt)? {
+            return Ok(());
         }
         let mut current_token = last[0];
 
@@ -1465,6 +1677,59 @@ impl GpuInferenceEngine {
 // ---------------------------------------------------------------------------
 // Helper functions
 // ---------------------------------------------------------------------------
+
+/// Map any kernel error to a `LaunchFailure` runtime error.
+fn launch_err<E: std::fmt::Display>(e: E) -> TptrError {
+    TptrError::new(ErrorCode::LaunchFailure, e.to_string())
+}
+
+/// Wrap token IDs as a `GpuBuffer<i32>` of shape `[n]`.
+fn tokens_to_index_buffer(tokens: &[u32]) -> TptrResult<GpuBuffer<i32>> {
+    let mut buf = GpuBuffer::<i32>::new(
+        Shape::new(&[tokens.len()]),
+        DType::I32,
+        BufferFlags::STORAGE,
+    )
+    .map_err(|e| TptrError::new(ErrorCode::AllocationFailure, e.to_string()))?;
+    let ids: Vec<i32> = tokens.iter().map(|&t| t as i32).collect();
+    buf.copy_from_host(&ids)
+        .map_err(|e| TptrError::new(ErrorCode::AllocationFailure, e.to_string()))?;
+    Ok(buf)
+}
+
+/// Projection `input @ weight` for a whole batch: quantized when `bits > 0`,
+/// otherwise f32 GEMM. Returns `[rows, out_dim]`.
+#[allow(clippy::too_many_arguments)]
+fn project(
+    gemm: &GemmKernel,
+    quant: &QuantGemmKernel,
+    pool: &mut ScratchPool,
+    input: &GpuBuffer<f32>,
+    weight: &GpuBuffer<f32>,
+    bits: u8,
+    layer_idx: usize,
+) -> TptrResult<GpuBuffer<f32>> {
+    if bits > 0 {
+        return quant_layer_gemm(quant, input, weight, bits, pool).map_err(|e| {
+            TptrError::new(
+                ErrorCode::LaunchFailure,
+                format!("layer {}: {}", layer_idx, e),
+            )
+        });
+    }
+    let rows = input.dim(0).unwrap_or(1);
+    let out_dim = weight.dim(1).unwrap_or(0);
+    let mut out = pool.checkout_2d(rows, out_dim)?;
+    let _ = gemm
+        .execute(input, weight, Some(&mut out), 1.0, 0.0)
+        .map_err(|e| {
+            TptrError::new(
+                ErrorCode::LaunchFailure,
+                format!("layer {}: {}", layer_idx, e),
+            )
+        })?;
+    Ok(out)
+}
 
 /// Wrap a single token ID as a `GpuBuffer<i32>` of shape `[1]`.
 fn token_to_index_buffer(token: u32) -> TptrResult<GpuBuffer<i32>> {
@@ -2472,12 +2737,15 @@ mod tests {
     /// Build a 1-layer engine with explicit, known weights so the K projection
     /// output for token `t` is a predictable non-zero vector.
     pub(crate) fn rope_test_engine() -> (GpuInferenceEngine, ModelInfo) {
-        rope_test_engine_with(false)
+        rope_test_engine_with(false, 1)
     }
 
     /// Same engine. With `identity_o` the attention output reaches the logits, so
     /// the KV cache (and therefore the prompt) affects the next-token logits.
-    pub(crate) fn rope_test_engine_with(identity_o: bool) -> (GpuInferenceEngine, ModelInfo) {
+    pub(crate) fn rope_test_engine_with(
+        identity_o: bool,
+        num_layers: u32,
+    ) -> (GpuInferenceEngine, ModelInfo) {
         let vocab = 4u32;
         let hidden = 4usize;
         let ffn = 4usize;
@@ -2494,7 +2762,7 @@ mod tests {
             num_heads: num_heads as u32,
             num_kv_heads: num_kv as u32,
             ffn_dim: ffn as u32,
-            num_layers: 1,
+            num_layers,
             per_layer_bits: vec![],
             pruning_mask: None,
             rope_freq_base: None,
@@ -2521,17 +2789,19 @@ mod tests {
 
         let weights = ModelWeights {
             embed_table: buf_2d(&embed, vocab as usize, hidden),
-            layers: vec![LayerWeights {
-                q_proj: buf_2d(&q_proj, hidden, hidden),
-                k_proj: buf_2d(&k_proj, hidden, kv_row),
-                v_proj: buf_2d(&v_proj, hidden, kv_row),
-                o_proj: buf_2d(&o_proj_data, hidden, hidden),
-                gate_proj: buf_2d(&zero_hf, hidden, ffn),
-                up_proj: buf_2d(&zero_hf, hidden, ffn),
-                down_proj: buf_2d(&zero_fh, ffn, hidden),
-                norm1: buf_1d(&norm1),
-                norm2: buf_1d(&norm1),
-            }],
+            layers: (0..num_layers)
+                .map(|_| LayerWeights {
+                    q_proj: buf_2d(&q_proj, hidden, hidden),
+                    k_proj: buf_2d(&k_proj, hidden, kv_row),
+                    v_proj: buf_2d(&v_proj, hidden, kv_row),
+                    o_proj: buf_2d(&o_proj_data, hidden, hidden),
+                    gate_proj: buf_2d(&zero_hf, hidden, ffn),
+                    up_proj: buf_2d(&zero_hf, hidden, ffn),
+                    down_proj: buf_2d(&zero_fh, ffn, hidden),
+                    norm1: buf_1d(&norm1),
+                    norm2: buf_1d(&norm1),
+                })
+                .collect(),
             final_norm: buf_1d(&norm1),
             // lm_head shape is [hidden, vocab] so logits = lm_head @ hidden.
             lm_head: buf_2d(&embed, hidden, vocab as usize),
@@ -2727,7 +2997,7 @@ mod sampling_engine_tests {
         // Same last token, different earlier prompt token. With attention
         // feeding the logits, the cached prompt must change them.
         let logits_after = |prompt: &[u32]| {
-            let (mut engine, _) = super::tests::rope_test_engine_with(true);
+            let (mut engine, _) = super::tests::rope_test_engine_with(true, 2);
             engine
                 .infer_with(prompt, 0, &SamplingConfig::default(), |_| true)
                 .unwrap();
@@ -2740,6 +3010,53 @@ mod sampling_engine_tests {
             diff > 1e-4,
             "prompt had no effect on logits: {a:?} vs {b:?}"
         );
+    }
+
+    #[test]
+    fn batched_prefill_matches_sequential() {
+        let prompt = [0u32, 2, 1];
+        let (mut seq, _) = super::tests::rope_test_engine_with(true, 2);
+        let (mut bat, _) = super::tests::rope_test_engine_with(true, 2);
+
+        seq.kv_cache.reset();
+        for &t in &prompt {
+            seq.forward_logits(t).unwrap().unwrap();
+        }
+        bat.kv_cache.reset();
+        assert!(bat.prefill(&prompt).unwrap());
+
+        assert_eq!(seq.kv_cache.seq_len, prompt.len());
+        assert_eq!(bat.kv_cache.seq_len, prompt.len());
+        let close = |a: &[f32], b: &[f32]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+        };
+        assert!(
+            close(seq.kv_cache.get_k(0), bat.kv_cache.get_k(0)),
+            "K cache differs"
+        );
+        assert!(
+            close(seq.kv_cache.get_v(0), bat.kv_cache.get_v(0)),
+            "V cache differs"
+        );
+
+        // The next decode step must also agree.
+        let ls = seq.forward_logits(3).unwrap().unwrap();
+        let lb = bat.forward_logits(3).unwrap().unwrap();
+        assert!(
+            close(&ls, &lb),
+            "next-token logits differ: {ls:?} vs {lb:?}"
+        );
+    }
+
+    #[test]
+    fn prefill_beyond_context_slides_the_window() {
+        // context_len is 8; a 10-token prompt cannot fit, so it takes the
+        // token-by-token path and the window keeps only the newest 8 tokens.
+        let (mut engine, _) = super::tests::rope_test_engine_with(true, 2);
+        let prompt: Vec<u32> = (0..10).map(|i| (i % 4) as u32).collect();
+        engine.kv_cache.reset();
+        assert!(engine.prefill(&prompt).unwrap());
+        assert_eq!(engine.kv_cache.seq_len, 8);
     }
 
     #[test]
