@@ -7,6 +7,10 @@ on:
   schedule:
     - cron: '0 6 * * 1'  # weekly Monday 6am
 
+permissions:
+  contents: read
+  checks: write  # rustsec/audit-check creates a check run
+
 jobs:
   audit:
     name: cargo-audit

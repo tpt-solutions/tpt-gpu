@@ -11,6 +11,9 @@ jobs:
   create-release:
     name: Create Release
     runs-on: ${{ matrix.os }}
+    # Required so GITHUB_TOKEN can upload assets to the release.
+    permissions:
+      contents: write
     strategy:
       matrix:
         include:
