@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/out-gpu-dispatch",
     "crates/out-gpu-playground",
     "crates/out-gpu-primitives-benches",
     "crates/out-gpu-runtime-c",

@@ -70,7 +70,7 @@ resolves when `tpt-uir` happens to sit next to `tpt-gpu` on disk, which is true
 locally and false on every CI runner. Because `tpt-gpu-runtime` and
 `tpt-gpu-kernelgen` both depend on the adapter, a missing sibling makes the
 *whole workspace manifest* unloadable — every cargo command in every workflow
-fails before it starts, with an error that names `out-gpu-dispatch` rather than
+fails before it starts, with an error that names a workspace member rather than
 the real culprit.
 
 **Bumping the pin** after landing a change in `tpt-uir`: push `tpt-uir` first,
