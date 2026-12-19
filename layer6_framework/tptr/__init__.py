@@ -2,11 +2,11 @@
 TPT Framework Backends (tptr) - Python thin wrapper over Rust runtime.
 
 Provides a Pythonic API over the TPT GPU runtime (tpt-gpu-runtime) via PyO3 bindings.
-Includes PyTorch and JAX integration for seamless ML framework interop.
+Includes PyTorch integration and NumPy host reference ops (tptr.host) for ML framework interop.
 """
 
 __version__ = "1.0.0"
-__license__ = "Apache-2.0"
+__license__ = "MIT OR Apache-2.0"
 
 # Re-export core types from the Rust-backed tptr module
 from ._ffi import (

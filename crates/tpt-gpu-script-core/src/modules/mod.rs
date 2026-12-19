@@ -9,7 +9,7 @@
 //   tpt.data         — Data loading and preprocessing utilities
 //   tpt.io           — File I/O (CSV, Parquet, HDF5, image formats)
 //   tpt.dist         — Distributed training utilities
-//   tpt.compat       — Interoperability shims (PyTorch, JAX, NumPy)
+//   tpt.compat       — Interoperability shims (PyTorch, NumPy)
 // ---------------------------------------------------------------------------
 
 pub mod config;

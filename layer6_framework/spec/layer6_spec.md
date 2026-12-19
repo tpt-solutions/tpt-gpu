@@ -8,17 +8,17 @@
 
 ## 1. Overview
 
-Layer 6 provides the framework integration layer that connects the TPT Runtime (tptr) to popular ML frameworks including PyTorch and JAX. It consists of four components:
+Layer 6 provides the framework integration layer that connects the TPT Runtime (tptr) to popular ML frameworks including PyTorch. It consists of four components:
 
 1. **Python thin wrapper** — A Pythonic API over the Rust PyO3 bindings
 2. **PyTorch dispatch layer** — Integration with PyTorch's device backend system
-3. **JAX integration** — A JAX-compatible platform backend
+3. **Host reference ops** — NumPy implementations of matmul, attention, conv2d and layer_norm with explicit gradients (`tptr.host`), replacing the removed JAX integration
 4. **Performance-critical dispatch paths** — Rust functions for the hot path
 
 ### 1.1 Design Goals
 
 - **Zero-overhead abstraction** — Python wrappers add minimal overhead over the Rust bindings
-- **Framework-native feel** — TPT tensors behave like native PyTorch/JAX tensors
+- **Framework-native feel** — TPT tensors behave like native PyTorch tensors
 - **Graceful fallback** — Simulation mode when native extension is unavailable
 - **Minimal dependencies** — Core package has no required dependencies
 
@@ -27,14 +27,14 @@ Layer 6 provides the framework integration layer that connects the TPT Runtime (
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
 │                    Framework Applications                           │
-│                  (PyTorch / JAX / User Code)                        │
+│                  (PyTorch / User Code)                              │
 ├─────────────────────────────────────────────────────────────────────┤
-│  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐  │
-│  │  PyTorch Dispatch │  │   JAX Backend    │  │  Python Wrapper  │  │
-│  │   (Python)        │  │   (Python)       │  │  (Python)        │  │
-│  └────────┬─────────┘  └────────┬─────────┘  └────────┬─────────┘  │
-│           └──────────────────────┼────────────────────┘            │
-│                                  ▼                                  │
+│           ┌──────────────────┐      ┌──────────────────┐           │
+│           │ PyTorch Dispatch │      │  Python Wrapper  │           │
+│           │    (Python)      │      │    (Python)      │           │
+│           └────────┬─────────┘      └────────┬─────────┘           │
+│                    └─────────────────────────┘                     │
+│                                 ▼                                  │
 │  ┌──────────────────────────────────────────────────────────────┐   │
 │  │                    tptr-py (PyO3 bindings)                    │   │
 │  │                    tptr-core (Rust runtime)                   │   │
@@ -67,8 +67,9 @@ tptr/
 ├── pytorch/
 │   ├── __init__.py       # PyTorch backend registration
 │   └── ops.py            # Op dispatch mapping
-└── jax/
-    └── __init__.py       # JAX backend registration
+└── host/
+    ├── __init__.py       # Host backend metadata (op-name table)
+    └── ops.py            # NumPy ops with explicit gradients
 ```
 
 ### 2.2 Core Classes

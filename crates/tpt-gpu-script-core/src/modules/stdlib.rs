@@ -203,12 +203,10 @@ pub fn std_library_modules() -> Vec<StdModule> {
         },
         StdModule {
             path: "tpt.compat".into(),
-            description: "Interoperability shims (PyTorch, JAX, NumPy)".into(),
+            description: "Interoperability shims (PyTorch, NumPy)".into(),
             operations: vec![
                 "from_torch",
                 "to_torch",
-                "from_jax",
-                "to_jax",
                 "from_numpy",
                 "to_numpy",
                 "from_tpts",

@@ -7,9 +7,7 @@ Requires-Python: >=3.8
 Description-Content-Type: text/markdown
 Provides-Extra: pytorch
 Requires-Dist: torch>=1.12; extra == "pytorch"
-Provides-Extra: jax
-Requires-Dist: jax>=0.4; extra == "jax"
-Requires-Dist: jaxlib>=0.4; extra == "jax"
+Requires-Dist: numpy>=1.21; extra == "pytorch"
 Provides-Extra: dev
 Requires-Dist: pytest>=7; extra == "dev"
 Requires-Dist: black; extra == "dev"

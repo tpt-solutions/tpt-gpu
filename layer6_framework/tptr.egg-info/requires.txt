@@ -4,9 +4,6 @@ pytest>=7
 black
 mypy
 
-[jax]
-jax>=0.4
-jaxlib>=0.4
-
 [pytorch]
 torch>=1.12
+numpy>=1.21
