@@ -19,13 +19,10 @@ pub struct OllamaProvider {
 impl OllamaProvider {
     /// Create with default localhost URL
     pub fn new() -> Self {
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build();
         OllamaProvider {
             base_url: "http://localhost:11434".to_string(),
             default_model: "llama3.1".to_string(),
-            client: ureq::Agent::new_with_config(config),
+            client: crate::tls::agent(),
             timeout_secs: 60,
         }
     }

@@ -20,14 +20,11 @@ pub struct ClaudeProvider {
 impl ClaudeProvider {
     /// Create a new Claude provider from an API key
     pub fn new(api_key: impl Into<String>) -> Self {
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build();
         ClaudeProvider {
             api_key: api_key.into(),
             base_url: "https://api.anthropic.com/v1".to_string(),
             default_model: "claude-sonnet-4-20250514".to_string(),
-            client: ureq::Agent::new_with_config(config),
+            client: crate::tls::agent(),
         }
     }
 

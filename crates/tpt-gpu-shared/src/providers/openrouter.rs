@@ -19,14 +19,11 @@ pub struct OpenRouterProvider {
 impl OpenRouterProvider {
     /// Create from an API key
     pub fn new(api_key: impl Into<String>) -> Self {
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build();
         OpenRouterProvider {
             api_key: api_key.into(),
             base_url: "https://openrouter.ai/api/v1".to_string(),
             default_model: "google/gemini-2.0-flash-001".to_string(),
-            client: ureq::Agent::new_with_config(config),
+            client: crate::tls::agent(),
         }
     }
 

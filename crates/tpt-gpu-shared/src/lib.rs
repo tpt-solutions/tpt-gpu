@@ -20,6 +20,7 @@ pub mod error;
 pub mod providers;
 pub mod request;
 pub mod response;
+mod tls;
 
 pub use error::{AiError, AiResult};
 pub use providers::{

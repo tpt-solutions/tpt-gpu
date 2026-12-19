@@ -53,4 +53,17 @@ tower-lsp = "0.20"
 # this repo until tower-lsp releases an update — do not "fix" by re-pinning.
 dashmap = "6"
 toml = "1.1"
-ureq = { version = "3", features = ["json"] }
+ureq = { version = "3", default-features = false, features = ["json", "gzip", "rustls-no-provider", "rustls-webpki-roots"] }
+# Pure-Rust rustls CryptoProvider (replaces aws-lc-rs, whose aws-lc-sys build
+# requires Apache-2.0). NOT AUDITED: see the crate README before relying on it.
+tpt-crypto-rustls = { git = "https://github.com/tpt-solutions/tpt-crypto-rustls", rev = "05f822a325421d35d98d51a4251ef5ead11b6614" }
+
+# License-policy overrides (no Apache-only dependencies):
+# - target-lexicon: MIT-licensed API-compatible replacement for the
+#   Apache-2.0 WITH LLVM-exception upstream crate.
+# - rustls-webpki: internal copy with the optional `ring` dependency (and its
+#   ring-only code paths) removed. TLS crypto is still aws-lc-rs (ISC / Apache
+#   choice). See vendor/rustls-webpki/README-TPT.md.
+[patch.crates-io]
+target-lexicon = { git = "https://github.com/tpt-solutions/target-lexicon-mit", rev = "297f442a451c1406252bb428702eecc5be596473" }
+rustls-webpki = { path = "vendor/rustls-webpki" }

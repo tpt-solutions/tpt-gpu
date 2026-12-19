@@ -21,4 +21,5 @@ serde_json = { workspace = true }
 anyhow     = { workspace = true }
 clap       = { workspace = true }
 ureq       = { workspace = true }
+tpt-crypto-rustls = { workspace = true }
 sha2       = "0.11"

@@ -87,7 +87,8 @@ pub fn download(registry: &mut ModelRegistry, params: HfDownload) -> Result<Path
 
     let dest = registry.dir().join(&filename);
 
-    let resp = ureq::get(&params.url)
+    let resp = https_agent()
+        .get(&params.url)
         .call()
         .with_context(|| format!("GET {} failed", params.url))?;
     let mut reader = resp.into_body().into_reader();
@@ -163,4 +164,14 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// Agent that verifies TLS with `tpt-crypto-rustls` (pure Rust, no aws-lc-rs).
+///
+/// WARNING: `tpt-crypto-rustls` is NOT AUDITED; see its README.
+fn https_agent() -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(tpt_crypto_rustls::provider()))
+        .build();
+    ureq::Agent::config_builder().tls_config(tls).build().new_agent()
 }
