@@ -43,6 +43,7 @@ struct CudaSymbols {
     cu_device_get: unsafe extern "C" fn(*mut CUdevice, i32) -> CUresult,
     cu_ctx_create: unsafe extern "C" fn(*mut CUcontext, u32, CUdevice) -> CUresult,
     cu_ctx_sync: unsafe extern "C" fn() -> CUresult,
+    cu_ctx_set_current: unsafe extern "C" fn(CUcontext) -> CUresult,
     cu_mem_alloc: unsafe extern "C" fn(*mut CUdeviceptr, usize) -> CUresult,
     cu_mem_free: unsafe extern "C" fn(CUdeviceptr) -> CUresult,
     cu_memcpy_htod: unsafe extern "C" fn(CUdeviceptr, *const std::ffi::c_void, usize) -> CUresult,
@@ -165,6 +166,8 @@ impl CudaBackend {
             unsafe { *lib_cuda.get(sym!("cuCtxCreate"))? };
         let cu_ctx_sync: unsafe extern "C" fn() -> CUresult =
             unsafe { *lib_cuda.get(sym!("cuCtxSynchronize"))? };
+        let cu_ctx_set_current: unsafe extern "C" fn(CUcontext) -> CUresult =
+            unsafe { *lib_cuda.get(sym!("cuCtxSetCurrent"))? };
         let cu_mem_alloc: unsafe extern "C" fn(*mut CUdeviceptr, usize) -> CUresult =
             unsafe { *lib_cuda.get(sym!("cuMemAlloc_v2"))? };
         let cu_mem_free: unsafe extern "C" fn(CUdeviceptr) -> CUresult =
@@ -209,9 +212,18 @@ impl CudaBackend {
         if unsafe { cu_device_get(&mut device, ordinal) } != CUDA_SUCCESS {
             return Err(TptpError::vendor_unavailable("cuDeviceGet failed"));
         }
+        // Use the device's primary context: cuBLAS is initialized against the runtime's
+        // primary context, and a separately created context makes cublasCreate fail.
+        let prim_retain: unsafe extern "C" fn(*mut CUcontext, CUdevice) -> CUresult =
+            unsafe { *lib_cuda.get(sym!("cuDevicePrimaryCtxRetain"))? };
+        let ctx_set: unsafe extern "C" fn(CUcontext) -> CUresult =
+            unsafe { *lib_cuda.get(sym!("cuCtxSetCurrent"))? };
+        let _ = cu_ctx_create;
         let mut ctx: CUcontext = std::ptr::null_mut();
-        if unsafe { cu_ctx_create(&mut ctx, 0, device) } != CUDA_SUCCESS {
-            return Err(TptpError::vendor_unavailable("cuCtxCreate failed"));
+        if unsafe { prim_retain(&mut ctx, device) } != CUDA_SUCCESS
+            || unsafe { ctx_set(ctx) } != CUDA_SUCCESS
+        {
+            return Err(TptpError::vendor_unavailable("primary context setup failed"));
         }
 
         // Query device name.
@@ -247,6 +259,7 @@ impl CudaBackend {
             cu_device_get,
             cu_ctx_create,
             cu_ctx_sync,
+            cu_ctx_set_current,
             cu_mem_alloc,
             cu_mem_free,
             cu_memcpy_htod,
@@ -275,8 +288,18 @@ impl CudaBackend {
         &self.device_name
     }
 
+    /// Makes this backend's context current on the calling thread. CUDA's current
+    /// context is per thread, so every entry point calls this before using the device.
+    fn make_current(&self) -> TptpResult<()> {
+        if unsafe { (self.syms.cu_ctx_set_current)(self.ctx) } != CUDA_SUCCESS {
+            return Err(TptpError::device_error("cuCtxSetCurrent failed"));
+        }
+        Ok(())
+    }
+
     #[allow(dead_code)]
     fn stage_in(&self, data: &[f32], ptr: &mut CUdeviceptr) -> TptpResult<()> {
+        self.make_current()?;
         let bytes = bytemuck::cast_slice::<f32, u8>(data);
         if unsafe { (self.syms.cu_mem_alloc)(ptr, bytes.len()) } != CUDA_SUCCESS {
             return Err(TptpError::device_error("cuMemAlloc failed"));
@@ -292,6 +315,7 @@ impl CudaBackend {
 
     #[allow(dead_code)]
     fn stage_out(&self, ptr: CUdeviceptr, data: &mut [f32]) -> TptpResult<()> {
+        self.make_current()?;
         let bytes = bytemuck::cast_slice_mut::<f32, u8>(data);
         if unsafe {
             (self.syms.cu_memcpy_dtoh)(
@@ -352,6 +376,7 @@ impl VendorLibrary for CudaBackend {
     ) -> TptpResult<()> {
         #[cfg(feature = "cuda")]
         {
+            self.make_current()?;
             let m = a
                 .dim(0)
                 .ok_or_else(|| TptpError::shape_error("A missing row dim"))?;
@@ -393,12 +418,12 @@ impl VendorLibrary for CudaBackend {
                     m as i32,
                     k as i32,
                     &alpha,
-                    host_b.as_ptr(),
+                    d_b as usize as *const f32,
                     ldb,
-                    host_a.as_ptr(),
+                    d_a as usize as *const f32,
                     lda,
                     &beta,
-                    host_c.as_mut_ptr(),
+                    d_c as usize as *mut f32,
                     ldc,
                 )
             };
@@ -447,6 +472,7 @@ impl VendorLibrary for CudaBackend {
     ) -> TptpResult<()> {
         #[cfg(feature = "cuda")]
         {
+            self.make_current()?;
             // Standard scaled-dot-product attention:
             //   scores = scale * (Q @ K^T)         [seq_len x seq_len]  (cuBLAS GEMM)
             //   attn   = softmax(scores, axis=-1)  (host reduction)
@@ -604,6 +630,7 @@ impl VendorLibrary for CudaBackend {
     ) -> TptpResult<()> {
         #[cfg(feature = "cuda")]
         {
+            self.make_current()?;
             // im2col + GEMM via cuBLAS. Shapes are [N, C, H, W] / [K, C, R, S].
             let in_shape = input.shape().clone();
             let f_shape = filter.shape().clone();
@@ -761,6 +788,7 @@ impl VendorLibrary for CudaBackend {
     ) -> TptpResult<()> {
         #[cfg(feature = "cuda")]
         {
+            self.make_current()?;
             let in_shape = input.shape().clone();
             let f_shape = filter.shape().clone();
             if in_shape.ndim() != 5 || f_shape.ndim() != 5 {
