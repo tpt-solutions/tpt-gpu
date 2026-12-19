@@ -666,3 +666,15 @@ Open, found during this work:
 - **Interpreter coverage**: `tpt test` does not handle `if`, `for`, `while`, indexing, or named arguments.
 - **Still not done from Phase 17**: Docker image, Codespaces prebuild, prebuilt binaries and `cargo binstall`, migration guides, quickstart restructure, `tpt new --template`, sampling options (grammar/JSON-constrained decoding, frequency/presence penalty, `n > 1`), Python wheels, release automation, `cargo-nextest`/`llvm-cov`/`semver-checks`, fuzzing, error-code doc links, self-verifying kernels, tuning-profile database, playground sharing, cost estimator, vendor badges.
 - **Scoreboard**: still empty. CPU timings are excluded by design. Real data needs a GPU timing path, which is not implemented.
+
+---
+
+## Phase 18: Inference performance on the CPU fallback
+
+**Context:** the batched-prefill timing test (`prefill_timing_batched_vs_serial`, `crates/tpt-gpu-runtime/src/inference.rs`) measures 1855 ms for a 128-token prompt on a 512-wide, 4-layer model. The scalar fallback GEMM appears to dominate. The timing is not yet profiled, so treat that as a hypothesis.
+
+- [ ] Profile `prefill_timing_batched_vs_serial` to confirm the GEMM share of prefill time before changing any kernel
+- [ ] Time the attention loop on its own; batch it only if it is a significant share
+- [ ] Replace the scalar fallback GEMM (`crates/tpt-gpu-primitives/src/kernels/gemm.rs::tptir_fallback_gemm`) with a cache-blocked kernel; keep the scalar version as the test reference and assert both agree within tolerance
+- [ ] Decide whether to parallelise rows across threads; check the workspace dependency policy before adding a thread-pool crate
+- [ ] Record before/after numbers from the same ignored test in this section
