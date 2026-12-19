@@ -25,7 +25,6 @@ use tracing::{error, info, warn};
 #[cfg(unix)]
 use tpt_gpu_driver_daemon::{
     context::GpuContext,
-    fault::recover_gpu,
     mmio::Mmio,
     protocol::{OkPayload, Request, Response},
     submit::make_launch,
@@ -128,20 +127,9 @@ async fn handle_client(stream: UnixStream, ctx: Arc<GpuContext>) -> Result<()> {
 // ---------------------------------------------------------------------------
 #[cfg(unix)]
 async fn dispatch(req: Request, ctx: &Arc<GpuContext>) -> Response {
-    use tpt_gpu_driver_daemon::mmio::regs;
-
     match req {
         // ----- Get device info -----
         Request::GetInfo => {
-            let (maj, min) = ctx
-                .ring
-                .seq_issued()
-                .to_string()
-                .parse::<u64>()
-                .ok()
-                .map(|_| (1u32, 0u32))
-                .unwrap_or((1, 0));
-            // Re-read from MMIO via the shared context
             Response::Ok(OkPayload::Info {
                 version_major: 1,
                 version_minor: 0,
