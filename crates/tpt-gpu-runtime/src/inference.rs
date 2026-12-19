@@ -2847,6 +2847,109 @@ mod tests {
         v
     }
 
+    /// Engine sized like a small transformer with deterministic, non-trivial
+    /// weights. For timing only: the outputs are not checked for meaning.
+    fn sized_engine(
+        hidden: usize,
+        ffn: usize,
+        heads: usize,
+        ctx: u32,
+        layers: u32,
+        vocab: usize,
+    ) -> GpuInferenceEngine {
+        let mut seed: u32 = 12345;
+        let mut rnd = |n: usize| -> Vec<f32> {
+            (0..n)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    ((seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.05
+                })
+                .collect()
+        };
+        let info = ModelInfo {
+            path: PathBuf::new(),
+            arch: "llama3".into(),
+            context_len: ctx,
+            vocab_size: vocab as u32,
+            hidden_dim: hidden as u32,
+            num_heads: heads as u32,
+            num_kv_heads: heads as u32,
+            ffn_dim: ffn as u32,
+            num_layers: layers,
+            per_layer_bits: vec![],
+            pruning_mask: None,
+            rope_freq_base: None,
+            tokenizer: None,
+        };
+        let ones = vec![1.0f32; hidden];
+        let weights = ModelWeights {
+            embed_table: buf_2d(&rnd(vocab * hidden), vocab, hidden),
+            layers: (0..layers)
+                .map(|_| LayerWeights {
+                    q_proj: buf_2d(&rnd(hidden * hidden), hidden, hidden),
+                    k_proj: buf_2d(&rnd(hidden * hidden), hidden, hidden),
+                    v_proj: buf_2d(&rnd(hidden * hidden), hidden, hidden),
+                    o_proj: buf_2d(&rnd(hidden * hidden), hidden, hidden),
+                    gate_proj: buf_2d(&rnd(hidden * ffn), hidden, ffn),
+                    up_proj: buf_2d(&rnd(hidden * ffn), hidden, ffn),
+                    down_proj: buf_2d(&rnd(ffn * hidden), ffn, hidden),
+                    norm1: buf_1d(&ones),
+                    norm2: buf_1d(&ones),
+                })
+                .collect(),
+            final_norm: buf_1d(&ones),
+            lm_head: buf_2d(&rnd(hidden * vocab), hidden, vocab),
+            lm_head_tied: false,
+        };
+        let vendor = VendorBackend::detect();
+        GpuInferenceEngine {
+            info: info.clone(),
+            template: template_for_arch(&info.arch, &info).unwrap(),
+            weights,
+            embed_k: EmbeddingKernel::with_vendor(vendor.clone()),
+            rmsnorm_k: RmsNormKernel::with_vendor(vendor.clone()),
+            attn_k: AttentionKernel::with_vendor(vendor.clone()),
+            gemm_k: GemmKernel::with_vendor(vendor.clone()),
+            quant_gemm_k: QuantGemmKernel::with_vendor(vendor.clone()),
+            kv_cache: KvCache::new(layers, ctx, heads as u32, (hidden / heads) as u32),
+            cancelled: Arc::new(Mutex::new(false)),
+            rng_state: 0x853c49e6748fea9b,
+            rope_config: rope_config_for_arch(&info.arch, &info),
+            pool: ScratchPool::new(),
+            tokenizer: None,
+        }
+    }
+
+    /// Timing: batched prefill vs. the token-by-token path on the same prompt.
+    /// Run with:
+    /// `cargo test -p tpt-gpu-runtime --release -- --ignored --nocapture prefill_timing`
+    #[test]
+    #[ignore = "timing only; run with --release --ignored --nocapture"]
+    fn prefill_timing_batched_vs_serial() {
+        let (hidden, ffn, heads, ctx, layers, vocab) = (512, 1024, 8, 256, 4, 1000);
+        let prompt: Vec<u32> = (0..128).map(|i| (i * 7 % vocab) as u32).collect();
+
+        let mut batched = sized_engine(hidden, ffn, heads, ctx, layers, vocab);
+        let t0 = std::time::Instant::now();
+        assert!(batched.prefill(&prompt).unwrap());
+        let batched_ms = t0.elapsed().as_secs_f64() * 1e3;
+
+        let mut serial = sized_engine(hidden, ffn, heads, ctx, layers, vocab);
+        let t1 = std::time::Instant::now();
+        for &t in &prompt {
+            serial.forward_logits(t).unwrap();
+        }
+        let serial_ms = t1.elapsed().as_secs_f64() * 1e3;
+
+        assert_eq!(batched.kv_cache.seq_len, serial.kv_cache.seq_len);
+        eprintln!(
+            "prefill {} tokens (hidden {hidden}, {layers} layers): batched {batched_ms:.1} ms, \
+             token-by-token {serial_ms:.1} ms ({:.2}x)",
+            prompt.len(),
+            serial_ms / batched_ms
+        );
+    }
+
     #[test]
     fn rope_is_applied_to_kv_cache() {
         let (mut engine, info) = rope_test_engine();
