@@ -1,0 +1,10 @@
+# Normalise text files to LF in the repository; each checkout uses the
+# platform's line endings. Stops CRLF warnings on every commit on Windows.
+* text=auto
+
+# Files that must keep their bytes exactly.
+*.png binary
+*.jpg binary
+*.gguf binary
+*.tptf binary
+*.vvp binary
