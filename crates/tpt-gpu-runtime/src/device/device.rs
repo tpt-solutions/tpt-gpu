@@ -259,6 +259,26 @@ impl Device {
         })
     }
 
+    /// Device-level ROCm backend. Not implemented yet: the vendor-level HIP
+    /// backend is unverified (no AMD hardware in CI). Returns an explicit error
+    /// instead of silently falling back to simulation.
+    pub fn new_rocm(_id: u64) -> TptrResult<Self> {
+        Err(TptrError::new(
+            ErrorCode::DeviceNotFound,
+            "ROCm device backend is not implemented yet (see todo.md: ROCm backend is unverified)",
+        ))
+    }
+
+    /// Device-level Metal backend. Not implemented yet: the vendor-level Metal
+    /// backend is unverified (no macOS hardware in CI). Returns an explicit error
+    /// instead of silently falling back to simulation.
+    pub fn new_metal(_id: u64) -> TptrResult<Self> {
+        Err(TptrError::new(
+            ErrorCode::DeviceNotFound,
+            "Metal device backend is not implemented yet (see todo.md: Metal backend is unverified)",
+        ))
+    }
+
     /// Open the best available real device backend, falling back to a simulated
     /// device when none is present. Mirrors `VendorBackend::detect()` but at the
     /// `tpt-gpu-runtime::Device` level (currently CUDA only).
