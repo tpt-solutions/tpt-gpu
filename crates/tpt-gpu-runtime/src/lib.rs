@@ -12,6 +12,7 @@ pub mod kernel;
 pub mod kv_cache;
 pub mod memory;
 pub mod rope;
+pub mod sampling;
 pub mod scratch;
 pub mod tokenizer;
 
@@ -44,3 +45,6 @@ pub use kv_cache::KvCache;
 
 /// Re-export RoPE types at the crate root.
 pub use rope::{apply_rope, RopeConfig};
+
+/// Re-export sampling types at the crate root.
+pub use sampling::SamplingConfig;

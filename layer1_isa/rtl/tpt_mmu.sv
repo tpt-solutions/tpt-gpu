@@ -151,16 +151,26 @@ module tpt_mmu (
         dtlb[i] <= '0;
       end
     end else if (ptw_ack_i) begin
+      // Member-wise writes instead of '{...} assignment patterns, which
+      // Icarus Verilog (iverilog -g2012) does not parse for packed structs.
       if (is_fetch_i) begin
-        itlb[0] <= '{vpn: req_vpn, pfn: ptw_pa_i[39:22],
-                     valid: 1'b1, dirty: 1'b0,
-                     readable: 1'b1, writable: 1'b0,
-                     executable: 1'b1, is_global: 1'b0};
+        itlb[0].vpn        <= req_vpn;
+        itlb[0].pfn        <= ptw_pa_i[39:22];
+        itlb[0].valid      <= 1'b1;
+        itlb[0].dirty      <= 1'b0;
+        itlb[0].readable   <= 1'b1;
+        itlb[0].writable   <= 1'b0;
+        itlb[0].executable <= 1'b1;
+        itlb[0].is_global  <= 1'b0;
       end else begin
-        dtlb[0] <= '{vpn: req_vpn, pfn: ptw_pa_i[39:22],
-                     valid: 1'b1, dirty: is_write_i,
-                     readable: 1'b1, writable: 1'b1,
-                     executable: 1'b0, is_global: 1'b0};
+        dtlb[0].vpn        <= req_vpn;
+        dtlb[0].pfn        <= ptw_pa_i[39:22];
+        dtlb[0].valid      <= 1'b1;
+        dtlb[0].dirty      <= is_write_i;
+        dtlb[0].readable   <= 1'b1;
+        dtlb[0].writable   <= 1'b1;
+        dtlb[0].executable <= 1'b0;
+        dtlb[0].is_global  <= 1'b0;
       end
     end
   end

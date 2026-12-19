@@ -31,22 +31,27 @@
 
 ## Quick Start
 
-### Installation
+Build the CLI once, then follow the path that matches your machine.
 
 ```bash
-# Clone the repository
 git clone https://github.com/tpt-solutions/tpt-gpu.git
 cd tpt-gpu
-
-# Build the TPT Script compiler
-cargo build --release -p tpt-gpu-script-cli
-
-# Binaries produced: target/release/tpt  (and target/release/tpt-gpu-script)
+cargo build --release -p tpt-gpu-script-cli    # produces target/release/tpt
 ```
 
-### Your First TPT Script
+Requires Rust 1.75 or newer (`rustup update`).
 
-Create `hello.tpts`:
+### Path 1: No GPU
+
+Everything runs on the CPU fallback, so this works on any machine.
+
+```bash
+tpt test examples/hello-tensor/main.tpts
+```
+
+Expected last line: `test result: 3 passed, 0 failed, 0 skipped`.
+
+To write your own program, create `hello.tpts`:
 
 ```tpts
 import tpt
@@ -57,21 +62,59 @@ fn relu(x: Tensor[f32, n]) -> Tensor[f32, n] {
 }
 ```
 
-Compile and check (the CLI installs as `tpt`; `tpt-gpu-script` is also produced by `cargo build`):
+Then check, compile, and look things up:
 
 ```bash
-# Type-check
-tpt check hello.tpts
-
-# Compile to Rust + TPTIR (single combined output file, not a directory)
-tpt compile hello.tpts -o output.rs
-
-# List all available operations
-tpt ops
-
-# Get docs for an operation
-tpt docs matmul
+tpt check hello.tpts                 # type-check
+tpt compile hello.tpts -o output.rs  # Rust + TPTIR in one file
+tpt ops                              # list all built-in operations
+tpt docs matmul                      # docs for one operation
 ```
+
+The other CI-checked examples are in [`examples/`](examples/README.md). Run them all with `bash tools/run-examples.sh`.
+
+### Path 2: NVIDIA GPU
+
+The CUDA backend needs an NVIDIA driver with the CUDA runtime (`libcuda`). Check your setup first:
+
+```bash
+tpt doctor
+```
+
+Then build the runtime with the CUDA feature and run the hardware round-trip tests:
+
+```bash
+cargo build --release -p tpt-gpu-runtime --features cuda
+cargo test -p tpt-gpu-primitives --features cuda
+```
+
+The GEMM, attention, and Conv2D round-trip tests need the GPU present. The CUDA path has been verified on an RTX 3050 only.
+
+ROCm and Metal are not usable yet. `Device::new_rocm()` and `Device::new_metal()` return an "unsupported" error.
+
+### Path 3: Serve a model locally
+
+Serve a GGUF model with an OpenAI-compatible API. The model downloads once into `~/.tpt/models/` and is shared with other TPT tools. This needs network access.
+
+```bash
+tpt run hf:TheBloke/Llama-2-7B-GGUF/llama-2-7b.Q4_K_M.gguf --port 8080
+```
+
+In another terminal:
+
+```bash
+curl http://127.0.0.1:8080/v1/chat/completions -H 'content-type: application/json' \
+  -d '{"messages":[{"role":"user","content":"hello"}],"max_tokens":32}'
+```
+
+To serve a file you already have, build `tpt-serve` and point it at the file:
+
+```bash
+cargo build -p tpt-gpu-serve
+target/debug/tpt-serve --model path/to/model.gguf --port 8080
+```
+
+The server listens on loopback by default. Binding to a non-loopback `--host` requires `--api-key`. [`examples/llm-chat-local`](examples/llm-chat-local/README.md) walks through a chat client.
 
 Looking for a specific end-to-end scenario (training loop, LLM inference, benchmarking, vendor certification)? See [`docs/use-cases.md`](docs/use-cases.md).
 
@@ -202,7 +245,7 @@ layer7_tptb/     TPT Script examples and language spec
 | `tpt-gpu-runtime` | _(library)_ | Allocator, scheduler, kernel launch, LLM inference engine |
 | `tpt-gpu-serve` | `tpt-serve` | OpenAI-compatible HTTP inference server |
 | `tpt-gpu-uir-adapter` | _(library)_ | TPTIR ↔ TPT-UIR ingestion adapter |
-| `tpt-gpu-model-registry` | `tpt-models` | Shared GGUF model registry — `tpt-models list/add/fetch` |
+| `tpt-gpu-model-registry` | `tpt-gpu-models` | Shared GGUF model registry — `tpt-gpu-models list/add/fetch` |
 | `tpt-gpu-model-optimizer` | `tpt-gpu-model-optimizer` | Quantization, pruning, TPTF export |
 | `tpt-gpu-kernelgen` | `tpt-gpu-kernelgen` | AI-assisted kernel generation |
 | `tpt-gpu-kernel-optimizer` | `tpt-gpu-kernel-optimizer` | Kernel auto-tuning |

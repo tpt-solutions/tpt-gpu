@@ -607,7 +607,7 @@ Source: platform review plan. Findings come from code reading only; confirm each
 - [~] Ship a real `tpt` bin alias — `tpt` bin alias already existed (`src/bin/tpt.rs`); completions and `tpt --help` listing still open + shell completions; `tpt --help` lists doctor/serve/bench
 - [~] Top-level `examples/` — 4 CI-checked examples (hello-tensor, custom-kernel, gemm-vs-cpu, llm-chat-local on a no-weights fixture); pytorch-drop-in, autotune-a-kernel not written (see examples/README.md) (hello-tensor, gemm-vs-cpu, llm-chat-local, pytorch-drop-in, custom-kernel, autotune-a-kernel), each with README + expected output
 - [x] `tools/run-examples` script wired into CI so examples never rot
-- [ ] README quickstart restructure: three paths (no GPU / NVIDIA / serve a model)
+- [x] README quickstart restructure: three paths (no GPU / NVIDIA / serve a model)
 - [ ] Docker image `ghcr.io/tpt-solutions/tpt-gpu` (CPU + CUDA variants)
 - [ ] Codespaces badge + prebuild; `cargo generate`/GitHub template repo
 - [ ] Prebuilt release binaries, `cargo binstall` metadata, one-line installer
@@ -617,7 +617,10 @@ Source: platform review plan. Findings come from code reading only; confirm each
 - [~] `tpt test` — host interpreter for a subset (scalars, f32 vectors, let/return, user calls, tpt.* elementwise, assert/assert_close); no if/for/while yet (`@test` blocks on CPU fallback), `tpt bench`, `tpt build --emit tptir`, `tpt add`
 - [ ] `tpt new --template <kernel|library|inference-server|pytorch-extension|benchmark-suite>`
 - [~] `tpt-gpu-serve`: `/health` — /health and /metrics done; batching, /v1/embeddings and graceful shutdown still open, `/metrics` (Prometheus), `/v1/embeddings`, request queue/continuous batching, graceful shutdown
-- [ ] Sampling: top-p, repetition penalty, stop sequences, grammar/JSON-constrained decoding
+- [~] Sampling: done — `temperature`, `top_k`, `top_p`, `repetition_penalty`, `seed`, `stop` (up to 4) on `/v1/completions` and `/v1/chat/completions`, with `finish_reason: "stop"`; `GpuInferenceEngine::infer_with` in `inference.rs`, pipeline in `sampling.rs`. Open: grammar/JSON-constrained decoding, `frequency_penalty`/`presence_penalty`, and `n > 1`
+- [x] Bug (found during sampling work): `SoftmaxKernel` fallback zeroed its output on every backend. Fixed: host softmax over any axis, with value tests. The golden test's old `[3; 8]` came from this bug and is now `[0; 8]`.
+- [x] Bug: `infer` fed only the last prompt token to the model, so the prompt was never in the KV cache. Fixed: prefill runs every prompt token but the last. Still one token per pass; batched prefill is open.
+- [x] Test gap: the synthetic test model's logits ignored the prompt, because its attention output was zeroed. `rope_test_engine_with(true)` keeps attention in the path, and `prompt_changes_next_token_logits` fails without prefill (checked). Still open: a fixture with real weights.
 - [ ] Python wheels via `maturin` (`pip install tptr` without Rust)
 - [ ] Windows/macOS test jobs in CI
 

@@ -10,6 +10,11 @@
 //! - `POST /v1/completions`
 //! - `POST /v1/chat/completions`
 //!
+//! Sampling request fields: `temperature` (0–2), `top_p` (0–1], `top_k`,
+//! `repetition_penalty` (0–10], `seed`, and `stop` (up to 4 strings). Omitted
+//! fields keep the model's defaults. `finish_reason` is `"stop"` when a stop
+//! sequence ends generation, otherwise `"length"`.
+//!
 //! Both streaming (`stream: true`, Server-Sent Events) and non-streaming
 //! responses are supported. Tokenization uses the model's real GGUF tokenizer
 //! (parsed by `tpt_gpu_runtime::Tokenizer`) when present, falling back to the
@@ -31,7 +36,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
-use tpt_gpu_runtime::{GpuInferenceEngine, LlmInference, Tokenizer};
+use tpt_gpu_runtime::{GpuInferenceEngine, LlmInference, SamplingConfig, Tokenizer};
 
 use crate::tokenizer::WordTokenizer;
 
@@ -383,31 +388,54 @@ fn handle_completion(
     let id_prefix = if chat { "chatcmpl" } else { "cmpl" };
     let id = format!("{id_prefix}-{created}");
 
+    let sampling = match parse_sampling(&req) {
+        Ok(v) => v,
+        Err(msg) => return respond_error(stream, 400, &msg),
+    };
+    let stops = match parse_stop(&req) {
+        Ok(v) => v,
+        Err(msg) => return respond_error(stream, 400, &msg),
+    };
+    // Text that could be the start of a stop sequence is held back while
+    // streaming, so a stop string is never sent to the client.
+    let hold = stops
+        .iter()
+        .map(|s| s.len())
+        .max()
+        .unwrap_or(0)
+        .saturating_sub(1);
+
     let mut generated: Vec<u32> = Vec::new();
+    let mut sent = 0usize; // bytes of decoded text already streamed
+    let mut stop_hit = false;
 
     if stream_resp {
         write_sse_headers(stream)?;
     }
 
     let mut engine = lock_engine(state);
-    let infer_result = engine.infer(&prompt_tokens, max_tokens, |tok_id| {
+    let infer_result = engine.infer_with(&prompt_tokens, max_tokens, &sampling, |tok_id| {
         generated.push(tok_id);
-        if stream_resp {
-            let piece = codec.decode(&[tok_id]);
+        let text = codec.decode(&generated);
+        let emit_to = match find_stop(&text, &stops) {
+            Some(pos) => {
+                stop_hit = true;
+                pos
+            }
+            None => emit_limit(&text, sent, hold),
+        };
+        if stream_resp && emit_to > sent {
+            let piece = &text[sent..emit_to];
             let delta = if chat {
                 json!({ "role": "assistant", "content": piece })
             } else {
                 json!({ "content": piece })
             };
-            let chunk = json!({
-                "id": id,
-                "object": if chat { "chat.completion.chunk" } else { "text_completion.chunk" },
-                "created": created,
-                "model": model,
-                "choices": [{ "index": 0, "delta": delta, "finish_reason": null }]
-            });
+            let chunk = stream_chunk(&id, created, &model, chat, delta, None);
             let _ = write_sse_chunk(stream, &chunk);
+            sent = emit_to;
         }
+        !stop_hit
     });
 
     if let Err(e) = infer_result {
@@ -422,16 +450,28 @@ fn handle_completion(
     }
 
     metrics::add_generated_tokens(generated.len() as u64);
-    let text_out = codec.decode(&generated);
+    let decoded = codec.decode(&generated);
+    let text_out = match find_stop(&decoded, &stops) {
+        Some(pos) => decoded[..pos].to_string(),
+        None => decoded.clone(),
+    };
+    let finish_reason = if stop_hit { "stop" } else { "length" };
 
     if stream_resp {
-        let final_chunk = json!({
-            "id": id,
-            "object": if chat { "chat.completion.chunk" } else { "text_completion.chunk" },
-            "created": created,
-            "model": model,
-            "choices": [{ "index": 0, "delta": {}, "finish_reason": "length" }]
-        });
+        // Flush the held-back tail when no stop sequence ended generation.
+        if !stop_hit && sent < decoded.len() {
+            let piece = &decoded[sent..];
+            let delta = if chat {
+                json!({ "role": "assistant", "content": piece })
+            } else {
+                json!({ "content": piece })
+            };
+            let _ = write_sse_chunk(
+                stream,
+                &stream_chunk(&id, created, &model, chat, delta, None),
+            );
+        }
+        let final_chunk = stream_chunk(&id, created, &model, chat, json!({}), Some(finish_reason));
         let _ = write_sse_chunk(stream, &final_chunk);
         let _ = write_sse_done(stream);
         return Ok(());
@@ -452,7 +492,7 @@ fn handle_completion(
             "choices": [{
                 "index": 0,
                 "message": { "role": "assistant", "content": text_out },
-                "finish_reason": "length"
+                "finish_reason": finish_reason
             }],
             "usage": usage
         })
@@ -465,13 +505,129 @@ fn handle_completion(
             "choices": [{
                 "text": text_out,
                 "index": 0,
-                "finish_reason": "length"
+                "finish_reason": finish_reason
             }],
             "usage": usage
         })
     };
 
     write_json(stream, &resp, 200, false)
+}
+
+/// Build one SSE chunk for a streamed completion.
+fn stream_chunk(
+    id: &str,
+    created: u64,
+    model: &str,
+    chat: bool,
+    delta: Value,
+    finish_reason: Option<&str>,
+) -> Value {
+    json!({
+        "id": id,
+        "object": if chat { "chat.completion.chunk" } else { "text_completion.chunk" },
+        "created": created,
+        "model": model,
+        "choices": [{
+            "index": 0,
+            "delta": delta,
+            "finish_reason": finish_reason
+        }]
+    })
+}
+
+/// Byte offset up to which decoded text is safe to stream: everything except
+/// the last `hold` bytes, which might be the start of a stop sequence. Never
+/// goes below `sent` or splits a UTF-8 character.
+fn emit_limit(text: &str, sent: usize, hold: usize) -> usize {
+    let mut safe = text.len().saturating_sub(hold);
+    while safe > sent && !text.is_char_boundary(safe) {
+        safe -= 1;
+    }
+    safe.max(sent)
+}
+
+/// Byte offset of the earliest stop sequence in `text`, if any.
+fn find_stop(text: &str, stops: &[String]) -> Option<usize> {
+    stops.iter().filter_map(|s| text.find(s.as_str())).min()
+}
+
+fn opt_f64(req: &Value, key: &str) -> Result<Option<f64>, String> {
+    match req.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_f64()
+            .filter(|x| x.is_finite())
+            .map(Some)
+            .ok_or_else(|| format!("`{key}` must be a number")),
+    }
+}
+
+fn opt_u64(req: &Value, key: &str) -> Result<Option<u64>, String> {
+    match req.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| format!("`{key}` must be a non-negative integer")),
+    }
+}
+
+/// Read and validate the sampling fields of a completion request.
+pub fn parse_sampling(req: &Value) -> Result<SamplingConfig, String> {
+    let temperature = opt_f64(req, "temperature")?;
+    if let Some(t) = temperature {
+        if !(0.0..=2.0).contains(&t) {
+            return Err("`temperature` must be between 0 and 2".into());
+        }
+    }
+    let top_p = opt_f64(req, "top_p")?;
+    if let Some(p) = top_p {
+        if !(p > 0.0 && p <= 1.0) {
+            return Err("`top_p` must be greater than 0 and at most 1".into());
+        }
+    }
+    let repetition_penalty = opt_f64(req, "repetition_penalty")?;
+    if let Some(r) = repetition_penalty {
+        if !(r > 0.0 && r <= 10.0) {
+            return Err("`repetition_penalty` must be greater than 0 and at most 10".into());
+        }
+    }
+    let top_k = match opt_u64(req, "top_k")? {
+        Some(k) => Some(u32::try_from(k).map_err(|_| "`top_k` is too large".to_string())?),
+        None => None,
+    };
+    Ok(SamplingConfig {
+        temperature: temperature.map(|t| t as f32),
+        top_k,
+        top_p: top_p.map(|p| p as f32),
+        repetition_penalty: repetition_penalty.map(|r| r as f32),
+        seed: opt_u64(req, "seed")?,
+    })
+}
+
+/// Read and validate the `stop` field: a string, an array of strings, or absent.
+pub fn parse_stop(req: &Value) -> Result<Vec<String>, String> {
+    let stops: Vec<String> = match req.get("stop") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::String(s)) => vec![s.clone()],
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|x| {
+                x.as_str()
+                    .map(String::from)
+                    .ok_or_else(|| "`stop` entries must be strings".to_string())
+            })
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err("`stop` must be a string or an array of strings".into()),
+    };
+    if stops.len() > 4 {
+        return Err("at most 4 stop sequences are allowed".into());
+    }
+    if stops.iter().any(|s| s.is_empty()) {
+        return Err("stop sequences must not be empty".into());
+    }
+    Ok(stops)
 }
 
 fn respond_models(stream: &mut TcpStream, model_name: &str) -> std::io::Result<()> {
@@ -702,5 +858,88 @@ mod tests {
     fn find_subslice_locates_header_terminator() {
         assert_eq!(find_subslice(b"abc\r\n\r\ndef", b"\r\n\r\n"), Some(3));
         assert_eq!(find_subslice(b"abc", b"\r\n\r\n"), None);
+    }
+}
+
+#[cfg(test)]
+mod sampling_tests {
+    use super::*;
+
+    #[test]
+    fn absent_sampling_fields_give_defaults() {
+        let cfg = parse_sampling(&json!({"prompt": "hi"})).unwrap();
+        assert_eq!(cfg, SamplingConfig::default());
+    }
+
+    #[test]
+    fn valid_sampling_fields_are_parsed() {
+        let cfg = parse_sampling(&json!({
+            "temperature": 0.7,
+            "top_p": 0.9,
+            "top_k": 40,
+            "repetition_penalty": 1.1,
+            "seed": 1234
+        }))
+        .unwrap();
+        assert!((cfg.temperature.unwrap() - 0.7).abs() < 1e-6);
+        assert!((cfg.top_p.unwrap() - 0.9).abs() < 1e-6);
+        assert_eq!(cfg.top_k, Some(40));
+        assert!((cfg.repetition_penalty.unwrap() - 1.1).abs() < 1e-6);
+        assert_eq!(cfg.seed, Some(1234));
+    }
+
+    #[test]
+    fn out_of_range_sampling_fields_are_rejected() {
+        for body in [
+            json!({"temperature": -0.1}),
+            json!({"temperature": 2.5}),
+            json!({"top_p": 0.0}),
+            json!({"top_p": 1.5}),
+            json!({"repetition_penalty": 0.0}),
+            json!({"top_k": -1}),
+            json!({"seed": "abc"}),
+            json!({"temperature": "hot"}),
+        ] {
+            assert!(parse_sampling(&body).is_err(), "should reject {body}");
+        }
+    }
+
+    #[test]
+    fn stop_accepts_string_or_array() {
+        assert_eq!(parse_stop(&json!({})).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            parse_stop(&json!({"stop": "\n"})).unwrap(),
+            vec!["\n".to_string()]
+        );
+        assert_eq!(
+            parse_stop(&json!({"stop": ["a", "bb"]})).unwrap(),
+            vec!["a".to_string(), "bb".to_string()]
+        );
+    }
+
+    #[test]
+    fn stop_rejects_bad_shapes() {
+        assert!(parse_stop(&json!({"stop": ["a", "b", "c", "d", "e"]})).is_err());
+        assert!(parse_stop(&json!({"stop": [""]})).is_err());
+        assert!(parse_stop(&json!({"stop": [1]})).is_err());
+        assert!(parse_stop(&json!({"stop": 3})).is_err());
+    }
+
+    #[test]
+    fn find_stop_returns_earliest_match() {
+        let stops = vec!["END".to_string(), "STOP".to_string()];
+        assert_eq!(find_stop("abc STOP def END", &stops), Some(4));
+        assert_eq!(find_stop("no match", &stops), None);
+        assert_eq!(find_stop("anything", &[]), None);
+    }
+
+    #[test]
+    fn emit_limit_holds_back_possible_stop_prefix() {
+        // Holding 2 bytes back leaves "hel" safe to send from "hello".
+        assert_eq!(emit_limit("hello", 0, 2), 3);
+        // Never moves backwards past what was already sent.
+        assert_eq!(emit_limit("hi", 2, 5), 2);
+        // Does not split a multi-byte character ("é" is two bytes).
+        assert_eq!(emit_limit("aé", 0, 2), 1);
     }
 }

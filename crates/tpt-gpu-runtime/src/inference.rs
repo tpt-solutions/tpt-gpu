@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use tpt_gpu_primitives::memory::{BufferFlags, DType, Shape};
 use tpt_gpu_primitives::{
     AttentionKernel, EmbeddingKernel, GemmKernel, GpuBuffer, QuantGemmKernel, RmsNormKernel,
-    SoftmaxKernel, VendorBackend,
+    VendorBackend,
 };
 
 use crate::tokenizer::Tokenizer;
@@ -29,6 +29,7 @@ use crate::arch::{template_for_arch, ArchTemplate, ForwardOp};
 use crate::error::{ErrorCode, TptrError, TptrResult};
 use crate::kv_cache::KvCache;
 use crate::rope::{apply_rope, RopeConfig};
+use crate::sampling::{sample_token, seed_to_state, ResolvedSampling, SamplingConfig};
 use crate::scratch::ScratchPool;
 
 // ---------------------------------------------------------------------------
@@ -971,7 +972,6 @@ pub struct GpuInferenceEngine {
     attn_k: AttentionKernel,
     gemm_k: GemmKernel,
     quant_gemm_k: QuantGemmKernel,
-    softmax_k: SoftmaxKernel,
     kv_cache: KvCache,
     cancelled: Arc<Mutex<bool>>,
     /// xorshift64 PRNG state for temperature sampling (never zero).
@@ -995,6 +995,67 @@ impl GpuInferenceEngine {
     /// Return the model's tokenizer, if the file carried one.
     pub fn tokenizer(&self) -> Option<&Tokenizer> {
         self.tokenizer.as_ref()
+    }
+}
+
+impl GpuInferenceEngine {
+    /// Generate up to `max_new_tokens` tokens with caller-supplied sampling options.
+    ///
+    /// `callback` receives each token as it is generated and returns `true` to
+    /// continue or `false` to stop after that token (used for stop sequences).
+    /// Fields left `None` in `cfg` take the arch template's defaults.
+    pub fn infer_with(
+        &mut self,
+        tokens: &[u32],
+        max_new_tokens: u32,
+        cfg: &SamplingConfig,
+        mut callback: impl FnMut(u32) -> bool,
+    ) -> TptrResult<()> {
+        if tokens.is_empty() {
+            return Err(TptrError::new(
+                ErrorCode::ArgumentMismatch,
+                "token list is empty",
+            ));
+        }
+
+        self.kv_cache.reset();
+        if let Some(seed) = cfg.seed {
+            self.rng_state = seed_to_state(seed);
+        }
+        let sampling = self.resolve_sampling(cfg);
+
+        // Prefill: run every prompt token except the last through the model so
+        // its keys and values are in the KV cache. The last prompt token then
+        // starts decoding. Prefill is one token per pass for now; processing the
+        // whole prompt in one pass is a future optimisation.
+        let (prompt, last) = tokens.split_at(tokens.len() - 1);
+        for &t in prompt {
+            if *self.cancelled.lock().unwrap() || self.forward_logits(t)?.is_none() {
+                return Ok(());
+            }
+        }
+        let mut current_token = last[0];
+
+        // The repetition penalty considers the whole prompt plus every generated token.
+        let mut history: Vec<u32> = tokens.to_vec();
+
+        for _ in 0..max_new_tokens {
+            if *self.cancelled.lock().unwrap() {
+                break;
+            }
+
+            let Some(logits) = self.forward_logits(current_token)? else {
+                break;
+            };
+            let next = sample_token(&logits, &history, &sampling, &mut self.rng_state);
+            history.push(next);
+            if !callback(next) {
+                break;
+            }
+            current_token = next;
+        }
+
+        Ok(())
     }
 }
 
@@ -1055,7 +1116,6 @@ impl GpuInferenceEngine {
             attn_k: AttentionKernel::with_vendor(vendor.clone()),
             gemm_k: GemmKernel::with_vendor(vendor.clone()),
             quant_gemm_k: QuantGemmKernel::with_vendor(vendor.clone()),
-            softmax_k: SoftmaxKernel::with_vendor(vendor.clone()),
             kv_cache,
             cancelled: Arc::new(Mutex::new(false)),
             rng_state: 0x853c49e6748fea9b,
@@ -1088,23 +1148,10 @@ impl LlmInference for GpuInferenceEngine {
             ));
         }
 
-        self.kv_cache.reset();
-
-        // Decode mode: process one token at a time starting from the last prompt token.
-        // Prefill (processing all prompt tokens at once) is a future optimisation.
-        let mut current_token = *tokens.last().unwrap();
-
-        for _ in 0..max_new_tokens {
-            if *self.cancelled.lock().unwrap() {
-                break;
-            }
-
-            let next = self.forward_step(current_token)?;
-            callback(next);
-            current_token = next;
-        }
-
-        Ok(())
+        self.infer_with(tokens, max_new_tokens, &SamplingConfig::default(), |tok| {
+            callback(tok);
+            true
+        })
     }
 
     fn cancel(&mut self) {
@@ -1116,7 +1163,8 @@ impl GpuInferenceEngine {
     /// Run one autoregressive decode step for a single token.
     ///
     /// Returns the sampled next token ID.
-    fn forward_step(&mut self, token: u32) -> TptrResult<u32> {
+    /// Returns `None` if cancellation was requested mid-pass.
+    fn forward_logits(&mut self, token: u32) -> TptrResult<Option<Vec<f32>>> {
         let hidden_dim = self.info.hidden_dim as usize;
         let vocab_size = self.info.vocab_size as usize;
         let num_heads = self.info.num_heads.max(1) as usize;
@@ -1176,7 +1224,7 @@ impl GpuInferenceEngine {
         // --- Per-layer ops ---
         for layer_idx in 0..self.info.num_layers as usize {
             if *self.cancelled.lock().unwrap() {
-                return Ok(0);
+                return Ok(None);
             }
 
             // Quantization bit depth for this layer (0 = f32).
@@ -1360,8 +1408,30 @@ impl GpuInferenceEngine {
         };
         let logits = reshape_to_2d(logits, 1, vocab_size)?;
 
-        // Extract temperature and top_k from the arch template's Sampling post-op.
-        let (temperature, top_k) = self
+        // Copy logits to the host and return the scratch buffers to the pool.
+        let mut host = vec![0.0f32; vocab_size];
+        let n = host.len().min(logits.num_elements());
+        let _ = logits.copy_to_host(&mut host[..n]);
+        self.pool.release(hidden);
+        self.pool.release(normed_final);
+        self.pool.release(logits);
+        Ok(Some(host))
+    }
+
+    /// One decode step sampled with the arch template's default settings.
+    /// Used by the tests; the public path is `infer_with`.
+    #[cfg(test)]
+    fn forward_step(&mut self, token: u32) -> TptrResult<u32> {
+        let Some(logits) = self.forward_logits(token)? else {
+            return Ok(0);
+        };
+        let sampling = self.resolve_sampling(&SamplingConfig::default());
+        Ok(sample_token(&logits, &[], &sampling, &mut self.rng_state))
+    }
+
+    /// Combine caller options with the arch template's defaults.
+    fn resolve_sampling(&self, cfg: &SamplingConfig) -> ResolvedSampling {
+        let (tmpl_temp, tmpl_top_k) = self
             .template
             .post_ops
             .iter()
@@ -1374,81 +1444,21 @@ impl GpuInferenceEngine {
             })
             .unwrap_or((1.0, 1));
 
-        if temperature <= 0.0 || top_k <= 1 {
-            // Greedy: softmax then argmax.
-            let mut probs = self.pool.checkout_2d(1, vocab_size)?;
-            probs = self
-                .softmax_k
-                .execute_into(&logits, Some(probs))
-                .map_err(|e| TptrError::new(ErrorCode::LaunchFailure, format!("softmax: {}", e)))?;
-            let tok = sample_argmax(&probs, vocab_size);
-            self.pool.release(probs);
-            self.pool.release(hidden);
-            self.pool.release(normed_final);
-            self.pool.release(logits);
-            return Ok(tok);
+        let temperature = cfg.temperature.unwrap_or(tmpl_temp);
+        // An explicit temperature without top_k means "sample the whole
+        // distribution", not the template's top_k (which is 1, i.e. greedy).
+        let top_k = match cfg.top_k {
+            Some(k) => k as usize,
+            None if cfg.temperature.is_some() => 0,
+            None => tmpl_top_k as usize,
+        };
+
+        ResolvedSampling {
+            temperature,
+            top_k,
+            top_p: cfg.top_p.unwrap_or(1.0),
+            repetition_penalty: cfg.repetition_penalty.unwrap_or(1.0),
         }
-
-        // Temperature scaling + top-k sampling.
-        let next = self.sample_with_temperature(&logits, vocab_size, temperature, top_k)?;
-        self.pool.release(hidden);
-        self.pool.release(normed_final);
-        self.pool.release(logits);
-        Ok(next)
-    }
-
-    /// Temperature-scaled top-k categorical sampling.
-    ///
-    /// Divides logits by `temperature`, masks all but the top-k entries,
-    /// applies softmax over those k entries, then draws a sample using a
-    /// xorshift64 PRNG embedded in `self.rng_state`.
-    fn sample_with_temperature(
-        &mut self,
-        logits: &GpuBuffer<f32>,
-        vocab_size: usize,
-        temperature: f32,
-        top_k: u32,
-    ) -> TptrResult<u32> {
-        let mut raw = vec![0.0f32; vocab_size];
-        let n = raw.len().min(logits.num_elements());
-        let _ = logits.copy_to_host(&mut raw[..n]);
-
-        // Apply temperature.
-        for x in raw.iter_mut() {
-            *x /= temperature;
-        }
-
-        // Find the top-k indices by partial sort (selection).
-        let k = (top_k as usize).min(vocab_size).max(1);
-        let mut indexed: Vec<(usize, f32)> = raw.iter().cloned().enumerate().collect();
-        indexed.sort_unstable_by(|(_, a), (_, b)| {
-            b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        indexed.truncate(k);
-
-        // Numerically-stable softmax over top-k.
-        let max_val = indexed
-            .iter()
-            .map(|(_, v)| *v)
-            .fold(f32::NEG_INFINITY, f32::max);
-        let mut expd: Vec<f32> = indexed.iter().map(|(_, v)| (*v - max_val).exp()).collect();
-        let sum: f32 = expd.iter().sum();
-        if sum > 0.0 {
-            for e in expd.iter_mut() {
-                *e /= sum;
-            }
-        }
-
-        // Categorical sample via xorshift64.
-        let u = xorshift64(&mut self.rng_state);
-        let mut cumsum = 0.0f32;
-        for (i, p) in expd.iter().enumerate() {
-            cumsum += p;
-            if u <= cumsum || i + 1 == k {
-                return Ok(indexed[i].0 as u32);
-            }
-        }
-        Ok(indexed[0].0 as u32)
     }
 }
 
@@ -1767,17 +1777,6 @@ pub fn execute_sampling(logits: &[f32], temperature: f32, top_k: usize) -> usize
     scaled[0].0
 }
 
-/// xorshift64 PRNG — returns a uniform float in (0, 1].
-fn xorshift64(state: &mut u64) -> f32 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    // Map to (0, 1] by dividing by 2^64.
-    (x as f64 / u64::MAX as f64) as f32
-}
-
 /// Return a new `Vec<f32>` of exactly `target_len` elements from `src`,
 /// padding with zeros if `src` is shorter.
 #[allow(dead_code)]
@@ -1931,18 +1930,6 @@ fn tied_lm_head_host(
         logits[v] = h.iter().zip(row.iter()).map(|(a, b)| a * b).sum();
     }
     vec_to_buf(logits, 1, vocab_size)
-}
-
-/// Greedy sampling: returns the index of the maximum probability.
-fn sample_argmax(probs: &GpuBuffer<f32>, vocab_size: usize) -> u32 {
-    let mut p = vec![0.0f32; vocab_size];
-    let pn = p.len().min(probs.num_elements());
-    let _ = probs.copy_to_host(&mut p[..pn]);
-    p.iter()
-        .enumerate()
-        .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-        .map(|(i, _)| i as u32)
-        .unwrap_or(0)
 }
 
 // ---------------------------------------------------------------------------
@@ -2183,7 +2170,7 @@ mod tests {
 
     // ----- Engine load + infer tests -----
 
-    fn write_minimal_gguf(path: &Path, arch: &str) {
+    pub(crate) fn write_minimal_gguf(path: &Path, arch: &str) {
         write_gguf(
             path,
             &[
@@ -2484,7 +2471,13 @@ mod tests {
 
     /// Build a 1-layer engine with explicit, known weights so the K projection
     /// output for token `t` is a predictable non-zero vector.
-    fn rope_test_engine() -> (GpuInferenceEngine, ModelInfo) {
+    pub(crate) fn rope_test_engine() -> (GpuInferenceEngine, ModelInfo) {
+        rope_test_engine_with(false)
+    }
+
+    /// Same engine. With `identity_o` the attention output reaches the logits, so
+    /// the KV cache (and therefore the prompt) affects the next-token logits.
+    pub(crate) fn rope_test_engine_with(identity_o: bool) -> (GpuInferenceEngine, ModelInfo) {
         let vocab = 4u32;
         let hidden = 4usize;
         let ffn = 4usize;
@@ -2520,6 +2513,11 @@ mod tests {
         let zero_hh = vec![0.0f32; hidden * hidden];
         let zero_hf = vec![0.0f32; hidden * ffn];
         let zero_fh = vec![0.0f32; ffn * hidden];
+        let o_proj_data = if identity_o {
+            identity_mat(hidden, hidden)
+        } else {
+            zero_hh.clone()
+        };
 
         let weights = ModelWeights {
             embed_table: buf_2d(&embed, vocab as usize, hidden),
@@ -2527,7 +2525,7 @@ mod tests {
                 q_proj: buf_2d(&q_proj, hidden, hidden),
                 k_proj: buf_2d(&k_proj, hidden, kv_row),
                 v_proj: buf_2d(&v_proj, hidden, kv_row),
-                o_proj: buf_2d(&zero_hh, hidden, hidden),
+                o_proj: buf_2d(&o_proj_data, hidden, hidden),
                 gate_proj: buf_2d(&zero_hf, hidden, ffn),
                 up_proj: buf_2d(&zero_hf, hidden, ffn),
                 down_proj: buf_2d(&zero_fh, ffn, hidden),
@@ -2550,7 +2548,6 @@ mod tests {
             attn_k: AttentionKernel::with_vendor(vendor.clone()),
             gemm_k: GemmKernel::with_vendor(vendor.clone()),
             quant_gemm_k: QuantGemmKernel::with_vendor(vendor.clone()),
-            softmax_k: SoftmaxKernel::with_vendor(vendor.clone()),
             kv_cache: KvCache::new(
                 info.num_layers,
                 info.context_len,
@@ -2662,10 +2659,113 @@ mod tests {
             assert!(t < vocab, "generated token {t} out of vocab range");
         }
         // Golden sequence (stable across runs; update only with intent).
+        // Changed from [3; 8]. The old greedy path ran SoftmaxKernel::execute_into,
+        // which always calls tptir_softmax, a stub that zeroes its output for every
+        // backend. All probabilities were 0, so max_by picked the last index (3),
+        // so greedy decoding always returned vocab_size - 1. Greedy now takes the
+        // argmax of the raw logits, which here are [2.0, 0, 0, 0] → token 0.
         assert_eq!(
             gen,
-            vec![3, 3, 3, 3, 3, 3, 3, 3],
+            vec![0, 0, 0, 0, 0, 0, 0, 0],
             "numeric regression: generation output drifted from golden"
         );
+    }
+}
+
+#[cfg(test)]
+mod sampling_engine_tests {
+    use super::*;
+    use crate::sampling::SamplingConfig;
+    use std::fs;
+
+    #[test]
+    fn infer_with_stops_when_callback_returns_false() {
+        let p = std::env::temp_dir().join("tpt_infer_with_stop.gguf");
+        super::tests::write_minimal_gguf(&p, "llama3");
+        let mut engine = GpuInferenceEngine::load(&p).unwrap();
+        let mut seen = Vec::new();
+        engine
+            .infer_with(&[1, 2, 3], 100, &SamplingConfig::default(), |tok| {
+                seen.push(tok);
+                seen.len() < 3
+            })
+            .unwrap();
+        assert_eq!(
+            seen.len(),
+            3,
+            "generation must stop right after callback returns false"
+        );
+        let _ = fs::remove_file(&p);
+    }
+
+    #[test]
+    fn prefill_fills_kv_cache_with_prompt() {
+        let p = std::env::temp_dir().join("tpt_infer_prefill.gguf");
+        super::tests::write_minimal_gguf(&p, "llama3");
+        let mut engine = GpuInferenceEngine::load(&p).unwrap();
+        // Zero new tokens: only the prompt is processed. All but the last prompt
+        // token are cached.
+        engine
+            .infer_with(&[4, 5, 6, 7], 0, &SamplingConfig::default(), |_| true)
+            .unwrap();
+        assert_eq!(engine.kv_cache.seq_len, 3);
+        // Decoding then appends one entry per generated token.
+        let mut n = 0;
+        engine
+            .infer_with(&[4, 5, 6, 7], 2, &SamplingConfig::default(), |_| {
+                n += 1;
+                true
+            })
+            .unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(engine.kv_cache.seq_len, 3 + 2);
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn prompt_changes_next_token_logits() {
+        // Same last token, different earlier prompt token. With attention
+        // feeding the logits, the cached prompt must change them.
+        let logits_after = |prompt: &[u32]| {
+            let (mut engine, _) = super::tests::rope_test_engine_with(true);
+            engine
+                .infer_with(prompt, 0, &SamplingConfig::default(), |_| true)
+                .unwrap();
+            engine.forward_logits(1).unwrap().unwrap()
+        };
+        let a = logits_after(&[0, 1]);
+        let b = logits_after(&[2, 1]);
+        let diff: f32 = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).sum();
+        assert!(
+            diff > 1e-4,
+            "prompt had no effect on logits: {a:?} vs {b:?}"
+        );
+    }
+
+    #[test]
+    fn seeded_sampling_is_reproducible() {
+        let p = std::env::temp_dir().join("tpt_infer_with_seed.gguf");
+        super::tests::write_minimal_gguf(&p, "llama3");
+        let cfg = SamplingConfig {
+            temperature: Some(1.0),
+            top_k: Some(0),
+            top_p: Some(0.95),
+            repetition_penalty: Some(1.2),
+            seed: Some(777),
+        };
+        let run = |engine: &mut GpuInferenceEngine| {
+            let mut out = Vec::new();
+            engine
+                .infer_with(&[1, 2, 3], 16, &cfg, |tok| {
+                    out.push(tok);
+                    true
+                })
+                .unwrap();
+            out
+        };
+        let mut a = GpuInferenceEngine::load(&p).unwrap();
+        let mut b = GpuInferenceEngine::load(&p).unwrap();
+        assert_eq!(run(&mut a), run(&mut b));
+        let _ = fs::remove_file(&p);
     }
 }

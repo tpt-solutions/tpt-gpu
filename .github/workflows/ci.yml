@@ -54,7 +54,8 @@ jobs:
     - name: Check workspace members match crates/ and CLAUDE.md
       shell: bash
       run: |
-        dirs=$(ls -d crates/*/ | wc -l)
+        # BSD/macOS wc pads its output with spaces; strip them so the string compare works.
+        dirs=$(ls -d crates/*/ | wc -l | tr -d ' ')
         members=$(grep -c "^    \"crates/" Cargo.toml)
         claimed=$(grep -oE "All [0-9]+ crates" CLAUDE.md | grep -oE "[0-9]+")
         echo "crates dirs=$dirs workspace members=$members CLAUDE.md claims=$claimed"

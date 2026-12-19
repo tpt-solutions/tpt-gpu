@@ -73,39 +73,7 @@ impl SoftmaxKernel {
     /// Apply softmax to `input`. The tensor is treated as [batch, dim_size] where
     /// `dim_size` is the resolved softmax axis.
     pub fn execute(&self, input: &GpuBuffer<f32>) -> TptpResult<GpuBuffer<f32>> {
-        if input.ndim() < 1 {
-            return Err(TptpError::shape_error(
-                "Softmax: input must be at least 1-D",
-            ));
-        }
-        let ndim = input.ndim();
-        let axis = if self.params.dim < 0 {
-            (ndim as i32 + self.params.dim) as usize
-        } else {
-            self.params.dim as usize
-        };
-        if axis >= ndim {
-            return Err(TptpError::shape_error("Softmax: dim out of range"));
-        }
-        let dim_size = input
-            .dim(axis)
-            .ok_or_else(|| TptpError::shape_error("Softmax: cannot determine dim_size"))?;
-        let batch: usize = (0..ndim)
-            .filter(|&d| d != axis)
-            .map(|d| input.dim(d).unwrap_or(1))
-            .product();
-        let t0 = Instant::now();
-        let mut output = GpuBuffer::new(input.shape().clone(), DType::F32, BufferFlags::STORAGE)?;
-        self.tptir_softmax(input, &mut output, batch, dim_size)?;
-        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        log::debug!(
-            "Softmax [{}x{}] dim={} via TPTIR: {:.3}ms",
-            batch,
-            dim_size,
-            axis,
-            elapsed_ms
-        );
-        Ok(output)
+        self.execute_into(input, None)
     }
 
     /// Pool-friendly variant of [`SoftmaxKernel::execute`].
@@ -134,8 +102,9 @@ impl SoftmaxKernel {
         let dim_size = input
             .dim(axis)
             .ok_or_else(|| TptpError::shape_error("Softmax: cannot determine dim_size"))?;
-        let batch: usize = (0..ndim)
-            .filter(|&d| d != axis)
+        // Layout: [outer, dim_size, inner] with `axis` as the middle dimension.
+        let outer: usize = (0..axis).map(|d| input.dim(d).unwrap_or(1)).product();
+        let inner: usize = ((axis + 1)..ndim)
             .map(|d| input.dim(d).unwrap_or(1))
             .product();
         let mut output = match out {
@@ -156,12 +125,13 @@ impl SoftmaxKernel {
             None => GpuBuffer::new(input.shape().clone(), DType::F32, BufferFlags::STORAGE)?,
         };
         let t0 = Instant::now();
-        self.tptir_softmax(input, &mut output, batch, dim_size)?;
+        self.tptir_softmax(input, &mut output, outer, dim_size, inner)?;
         let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
         log::debug!(
-            "Softmax [{}x{}] dim={} via TPTIR: {:.3}ms",
-            batch,
+            "Softmax [{}x{}x{}] dim={} via TPTIR: {:.3}ms",
+            outer,
             dim_size,
+            inner,
             axis,
             elapsed_ms
         );
@@ -170,20 +140,45 @@ impl SoftmaxKernel {
 
     fn tptir_softmax(
         &self,
-        _input: &GpuBuffer<f32>,
+        input: &GpuBuffer<f32>,
         output: &mut GpuBuffer<f32>,
-        _batch: usize,
-        _dim_size: usize,
+        outer: usize,
+        dim_size: usize,
+        inner: usize,
     ) -> TptpResult<()> {
         log::debug!(
-            "TPTIR Softmax fallback: batch={}, dim_size={}, block_size={}",
-            _batch,
-            _dim_size,
+            "TPTIR Softmax fallback: outer={}, dim_size={}, inner={}, block_size={}",
+            outer,
+            dim_size,
+            inner,
             self.params.block_size
         );
-        // Soft-fallback is not yet numerically implemented; zero the output so that
-        // a pooled/reused buffer is deterministic (matches a fresh allocation).
-        output.zero();
+        // Host fallback: numerically stable softmax along the middle dimension.
+        let total = outer * dim_size * inner;
+        let mut inp = vec![0.0f32; total];
+        let n = inp.len().min(input.num_elements());
+        input.copy_to_host(&mut inp[..n])?;
+        let mut out = vec![0.0f32; total];
+        for o in 0..outer {
+            for i in 0..inner {
+                let idx = |k: usize| (o * dim_size + k) * inner + i;
+                let max_val = (0..dim_size)
+                    .map(|k| inp[idx(k)])
+                    .fold(f32::NEG_INFINITY, f32::max);
+                let mut sum = 0.0f32;
+                for k in 0..dim_size {
+                    let e = (inp[idx(k)] - max_val).exp();
+                    out[idx(k)] = e;
+                    sum += e;
+                }
+                if sum > 0.0 {
+                    for k in 0..dim_size {
+                        out[idx(k)] /= sum;
+                    }
+                }
+            }
+        }
+        output.copy_from_host(&out)?;
         Ok(())
     }
 }
@@ -281,5 +276,67 @@ mod tests {
         let p = SoftmaxParams::default();
         assert_eq!(p.block_size, 256);
         assert_eq!(p.dim, -1);
+    }
+}
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+    use crate::memory::Shape;
+
+    fn buf(shape: Shape, data: &[f32]) -> GpuBuffer<f32> {
+        let mut b = GpuBuffer::<f32>::new(shape, DType::F32, BufferFlags::STORAGE).unwrap();
+        b.copy_from_host(data).unwrap();
+        b
+    }
+
+    fn read(b: &GpuBuffer<f32>) -> Vec<f32> {
+        let mut v = vec![0.0f32; b.num_elements()];
+        b.copy_to_host(&mut v).unwrap();
+        v
+    }
+
+    #[test]
+    fn last_axis_matches_reference() {
+        let x = buf(Shape::dim2(2, 3), &[1.0, 2.0, 3.0, 0.0, 0.0, 0.0]);
+        let y = read(&SoftmaxKernel::new().execute(&x).unwrap());
+        let e = [1f32.exp(), 2f32.exp(), 3f32.exp()];
+        let s: f32 = e.iter().sum();
+        for k in 0..3 {
+            assert!((y[k] - e[k] / s).abs() < 1e-5, "row 0 col {k}");
+            assert!((y[3 + k] - 1.0 / 3.0).abs() < 1e-5, "row 1 col {k}");
+        }
+    }
+
+    #[test]
+    fn rows_sum_to_one_and_output_is_not_zero() {
+        let x = buf(
+            Shape::dim2(4, 8),
+            &(0..32).map(|i| (i as f32) * 0.3 - 4.0).collect::<Vec<_>>(),
+        );
+        let y = read(&SoftmaxKernel::new().execute(&x).unwrap());
+        for r in 0..4 {
+            let sum: f32 = y[r * 8..(r + 1) * 8].iter().sum();
+            assert!((sum - 1.0).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn non_last_axis_is_normalised_per_column() {
+        // Shape [2, 2], softmax over dim 0: each column sums to 1.
+        let x = buf(Shape::dim2(2, 2), &[0.0, 1.0, 0.0, 3.0]);
+        let y = read(&softmax_dim(&x, 0).unwrap());
+        assert!((y[0] + y[2] - 1.0).abs() < 1e-5);
+        assert!((y[1] + y[3] - 1.0).abs() < 1e-5);
+        assert!(y[3] > y[1]);
+    }
+
+    #[test]
+    fn large_inputs_do_not_overflow() {
+        let x = buf(Shape::new(&[3]), &[1000.0, 1000.0, -1000.0]);
+        let y = read(&SoftmaxKernel::new().execute(&x).unwrap());
+        assert!((y[0] - 0.5).abs() < 1e-5);
+        assert!((y[1] - 0.5).abs() < 1e-5);
+        assert!(y[2].abs() < 1e-6);
     }
 }
