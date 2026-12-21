@@ -158,8 +158,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
-    - name: Install iverilog
-      run: sudo apt-get update && sudo apt-get install -y iverilog
+    - name: Install verilator and iverilog
+      run: sudo apt-get update && sudo apt-get install -y verilator iverilog
     - name: Run core simulation (make sim)
       working-directory: layer1_isa/sim
       run: make sim

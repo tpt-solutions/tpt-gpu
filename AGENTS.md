@@ -35,7 +35,7 @@ cargo run -p tpt-gpu-doctor -- --pre-commit   # Rust + fmt + clippy only
 - **Python layer 6:** `pip install -e "layer6_framework[dev]"`, then
   `pytest layer6_framework/tests/`. CI uses Python 3.11.
 - **Local env setup:** `scripts/setup.sh` (or `scripts/setup.ps1` on Windows).
-- **RTL sim (layer1):** `cd layer1_isa/sim && make sim` (needs `iverilog`).
+- **RTL sim (layer1):** `cd layer1_isa/sim && make sim` (needs `verilator`; `make sim-iverilog` and `make silicon` need `iverilog`).
 
 ## Structure facts not obvious from names
 
