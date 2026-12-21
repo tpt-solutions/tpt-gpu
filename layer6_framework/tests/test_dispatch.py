@@ -1,6 +1,5 @@
 """Tests for tptr dispatch module."""
 import pytest
-
 from tptr.dispatch import (
     DispatchRegistry,
     OpType,

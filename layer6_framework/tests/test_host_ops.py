@@ -6,7 +6,6 @@ wrong backward formula fails here rather than in a training run.
 
 import numpy as np
 import pytest
-
 from tptr import host
 from tptr.host import ops
 

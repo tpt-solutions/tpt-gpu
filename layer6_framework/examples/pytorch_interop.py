@@ -59,7 +59,6 @@ def main():
     print("\n6. Tensor Conversion")
     try:
         import torch
-
         from tptr.pytorch.tensor import from_torch, to_torch
 
         x_torch = torch.randn(3, 4)
@@ -76,7 +75,6 @@ def main():
     print("\n7. Autograd Operations")
     try:
         import torch
-
         from tptr.pytorch.autograd import tpt_add, tpt_matmul, tpt_mul, tpt_relu
 
         a = torch.randn(3, 4)
