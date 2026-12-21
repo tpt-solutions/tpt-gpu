@@ -147,10 +147,13 @@ class TPTAssembler:
             imm = self.parse_operand(operands[2])[1] if len(operands) > 2 else 0
             return self.encode_i_type(func, opcode, rd, rs1, imm)
         elif fmt == 'M':
-            rd = self.parse_operand(operands[0])[1]
-            rs1 = self.parse_operand(operands[1])[1] if len(operands) > 1 else 0
+            first = self.parse_operand(operands[0])[1]
+            second = self.parse_operand(operands[1])[1] if len(operands) > 1 else 0
             offset = self.parse_operand(operands[2])[1] if len(operands) > 2 else 0
-            return self.encode_m_type(func, opcode, rd, rs1, offset)
+            if opcode == self.OPCODES['OP_MEM_ST']:
+                # Store syntax: SW base, data, offset -> rs1 = base, rd field = data
+                return self.encode_m_type(func, opcode, second, first, offset)
+            return self.encode_m_type(func, opcode, first, second, offset)
         elif fmt == 'B':
             rs1 = self.parse_operand(operands[0])[1]
             rs2 = self.parse_operand(operands[1])[1]

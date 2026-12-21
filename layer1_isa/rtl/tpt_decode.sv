@@ -104,11 +104,15 @@ module tpt_decode (
       end
 
       OP_MEM_ST: begin
+        // M-type store: rs1 = base address register, rd field = store data
+        // register (the spec's "rd" slot, reused for data since M-type has no rs2).
+        // Data is read via rs2 so the store-data forwarding/hazard path applies.
         decoded_o.valid     = 1'b1;
         decoded_o.is_m_type = 1'b1;
         decoded_o.is_store  = 1'b1;
-        decoded_o.rd        = rd_field;
+        decoded_o.rd        = 5'd0;
         decoded_o.rs1       = rs1_field;
+        decoded_o.rs2       = rd_field;
         decoded_o.func      = func_field;
         decoded_o.imm       = imm_field;
       end
