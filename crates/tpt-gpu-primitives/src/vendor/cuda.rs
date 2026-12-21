@@ -223,7 +223,9 @@ impl CudaBackend {
         if unsafe { prim_retain(&mut ctx, device) } != CUDA_SUCCESS
             || unsafe { ctx_set(ctx) } != CUDA_SUCCESS
         {
-            return Err(TptpError::vendor_unavailable("primary context setup failed"));
+            return Err(TptpError::vendor_unavailable(
+                "primary context setup failed",
+            ));
         }
 
         // Query device name.
@@ -495,7 +497,9 @@ impl VendorLibrary for CudaBackend {
                 return Err(TptpError::shape_error("K shape mismatch"));
             }
             if v.dim(0) != Some(seq_len) {
-                return Err(TptpError::shape_error("V shape mismatch (expected [seq_len, d_v])"));
+                return Err(TptpError::shape_error(
+                    "V shape mismatch (expected [seq_len, d_v])",
+                ));
             }
             if output.dim(0) != Some(seq_len) || output.dim(1) != Some(dv_cols) {
                 return Err(TptpError::shape_error("output shape mismatch"));
