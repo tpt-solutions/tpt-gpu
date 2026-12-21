@@ -21,11 +21,19 @@ module tpt_silicon_tb;
   logic [31:0] host_mmio_rdata;
   logic        host_mmio_ack;
   logic        host_intr;
-  logic [39:0] mem_addr;
-  logic        mem_req, mem_we;
-  logic [511:0] mem_wdata;
-  logic        mem_ack;
-  logic [511:0] mem_rdata;
+  // GDDR6/HBM2 PHY interface (tpt_gpu_top phy_* ports)
+  logic [2:0]   phy_cmd;
+  logic [3:0]   phy_bank;
+  logic [14:0]  phy_row;
+  logic [9:0]   phy_col;
+  logic [511:0] phy_wdata;
+  logic [511:0] phy_rdata;
+  logic         phy_rdata_valid;
+  logic         phy_cs_n;
+  logic         phy_cke;
+  // DUT MMIO read-data output; kept as a wire so the tasks below can write
+  // host_mmio_rdata (a variable) through their output argument.
+  wire  [31:0]  mmio_rdata_w;
 
   always #5 clk = ~clk;
 
@@ -36,16 +44,23 @@ module tpt_silicon_tb;
       .host_mmio_req_i   (host_mmio_req),
       .host_mmio_we_i    (host_mmio_we),
       .host_mmio_wdata_i (host_mmio_wdata),
-      .host_mmio_rdata_o (host_mmio_rdata),
+      .host_mmio_rdata_o (mmio_rdata_w),
       .host_mmio_ack_o   (host_mmio_ack),
       .host_intr_o       (host_intr),
-      .mem_addr_o        (mem_addr),
-      .mem_req_o         (mem_req),
-      .mem_we_o          (mem_we),
-      .mem_wdata_o       (mem_wdata),
-      .mem_ack_i         (mem_ack),
-      .mem_rdata_i       (mem_rdata)
+      .phy_cmd_o         (phy_cmd),
+      .phy_bank_o        (phy_bank),
+      .phy_row_o         (phy_row),
+      .phy_col_o         (phy_col),
+      .phy_wdata_o       (phy_wdata),
+      .phy_rdata_i       (phy_rdata),
+      .phy_rdata_valid_i (phy_rdata_valid),
+      .phy_cs_n_o        (phy_cs_n),
+      .phy_cke_o         (phy_cke)
   );
+
+  // No off-chip memory model yet: PHY read path is idle.
+  assign phy_rdata       = '0;
+  assign phy_rdata_valid = 1'b0;
 
   int pass_count, fail_count;
 
@@ -74,7 +89,7 @@ module tpt_silicon_tb;
       @(posedge clk);
       host_mmio_req <= 1'b0;
       #10;
-      data = host_mmio_rdata;
+      data = mmio_rdata_w;
     end
   endtask
 
@@ -86,7 +101,6 @@ module tpt_silicon_tb;
     clk = 0; rst_n = 0;
     host_mmio_addr = '0; host_mmio_req = '0;
     host_mmio_we = '0; host_mmio_wdata = '0;
-    mem_ack = '0; mem_rdata = '0;
     pass_count = 0; fail_count = 0;
 
     #20 rst_n = 1;
