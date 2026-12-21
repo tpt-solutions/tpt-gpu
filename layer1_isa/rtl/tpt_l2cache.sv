@@ -69,10 +69,17 @@ module tpt_l2cache #(
     logic                 valid;
     logic                 dirty;
     logic [TAG_BITS-1:0]  tag;
-  } meta_t;
+  } meta_t;  // kept for reference; storage below is split into plain arrays
 
-  meta_t    meta  [0:SETS-1][0:WAYS-1];
-  logic [511:0] data  [0:SETS-1][0:WAYS-1];
+  // Flattened to 1-D (index = set*WAYS + way). iverilog 12 cannot elaborate
+  // multi-dimensional unpacked arrays or struct-field selects on array
+  // elements, so each meta field is its own 1-D array. Index expressions are
+  // written inline as (set * WAYS + way); a helper function here hit a Verilator
+  // internal error on NBA left-hand sides.
+  logic                meta_valid [0:SETS*WAYS-1];
+  logic                meta_dirty [0:SETS*WAYS-1];
+  logic [TAG_BITS-1:0] meta_tag   [0:SETS*WAYS-1];
+  logic [511:0] data  [0:SETS*WAYS-1];
 
   // LRU counters (2-bit pseudo-LRU per set for 4 ways)
   logic [WAYS-1:0] lru [0:SETS-1];
@@ -131,7 +138,8 @@ module tpt_l2cache #(
   always_comb begin
     hit_way_oh = '0;
     for (int w = 0; w < WAYS; w++) begin
-      if (meta[req_set][w].valid && meta[req_set][w].tag == req_tag)
+      if (meta_valid[(int'(req_set) * WAYS + int'(w))] &&
+          meta_tag[(int'(req_set) * WAYS + int'(w))] == req_tag)
         hit_way_oh[w] = 1'b1;
     end
     hit = |hit_way_oh;
@@ -179,13 +187,14 @@ module tpt_l2cache #(
       event_hit_o  <= 1'b0;
       event_miss_o <= 1'b0;
       event_wb_o   <= 1'b0;
-      for (int s = 0; s < SETS; s++)
-        for (int w = 0; w < WAYS; w++) begin
-          meta[s][w].valid <= 1'b0;
-          meta[s][w].dirty <= 1'b0;
-          meta[s][w].tag   <= '0;
-          lru[s]           <= '0;
+      for (int i = 0; i < SETS*WAYS; i++)
+        begin
+          meta_valid[i] <= 1'b0;
+          meta_dirty[i] <= 1'b0;
+          meta_tag[i]   <= '0;
         end
+      for (int s = 0; s < SETS; s++)
+        lru[s] <= '0;
     end else begin
       // Default pulse-clears
       l1_ack_o    <= '0;
@@ -213,10 +222,10 @@ module tpt_l2cache #(
             event_hit_o <= 1'b1;
             if (saved_we) begin
               // L1 writeback: update line in-place (mark dirty)
-              data[req_set][hit_way_idx] <= saved_wdata;
-              meta[req_set][hit_way_idx].dirty <= 1'b1;
+              data[(int'(req_set) * WAYS + int'(hit_way_idx))] <= saved_wdata;
+              meta_dirty[(int'(req_set) * WAYS + int'(hit_way_idx))] <= 1'b1;
             end
-            l1_rdata_o[saved_port] <= data[req_set][hit_way_idx];
+            l1_rdata_o[saved_port] <= data[(int'(req_set) * WAYS + int'(hit_way_idx))];
             l1_ack_o[saved_port]   <= 1'b1;
             // Update LRU: mark hit way as most-recently-used
             lru[req_set] <= lru[req_set] | (1 << hit_way_idx);
@@ -226,13 +235,13 @@ module tpt_l2cache #(
           end else begin
             // Cache miss
             event_miss_o <= 1'b1;
-            if (meta[req_set][saved_victim].valid &&
-                meta[req_set][saved_victim].dirty) begin
+            if (meta_valid[(int'(req_set) * WAYS + int'(saved_victim))] &&
+                meta_dirty[(int'(req_set) * WAYS + int'(saved_victim))]) begin
               // Dirty victim — write back first
-              mc_addr_o  <= {meta[req_set][saved_victim].tag,
+              mc_addr_o  <= {meta_tag[(int'(req_set) * WAYS + int'(saved_victim))],
                              saved_addr[OFFSET_BITS +: SET_BITS],
                              {OFFSET_BITS{1'b0}}};
-              mc_wdata_o <= data[req_set][saved_victim];
+              mc_wdata_o <= data[(int'(req_set) * WAYS + int'(saved_victim))];
               mc_req_o   <= 1'b1;
               mc_we_o    <= 1'b1;
               event_wb_o <= 1'b1;
@@ -264,13 +273,13 @@ module tpt_l2cache #(
           if (mc_ack_i) begin
             mc_req_o <= 1'b0;
             // Install line in cache
-            data[req_set][saved_victim]        <= mc_rdata_i;
-            meta[req_set][saved_victim].valid  <= 1'b1;
-            meta[req_set][saved_victim].dirty  <= saved_we;
-            meta[req_set][saved_victim].tag    <=
+            data[(int'(req_set) * WAYS + int'(saved_victim))]        <= mc_rdata_i;
+            meta_valid[(int'(req_set) * WAYS + int'(saved_victim))]  <= 1'b1;
+            meta_dirty[(int'(req_set) * WAYS + int'(saved_victim))]  <= saved_we;
+            meta_tag[(int'(req_set) * WAYS + int'(saved_victim))]    <=
                 saved_addr[39 -: TAG_BITS];
             if (saved_we)
-              data[req_set][saved_victim] <= saved_wdata;
+              data[(int'(req_set) * WAYS + int'(saved_victim))] <= saved_wdata;
             // Update LRU
             lru[req_set] <= lru[req_set] | (1 << saved_victim);
             if (&(lru[req_set] | (1 << saved_victim)))
@@ -282,7 +291,7 @@ module tpt_l2cache #(
         // ----------------------------------------------------------------
         S_FILL_RESP: begin
           l1_rdata_o[saved_port] <=
-              data[saved_addr[OFFSET_BITS +: SET_BITS]][saved_victim];
+              data[(int'(saved_addr[OFFSET_BITS +: SET_BITS]) * WAYS + int'(saved_victim))];
           l1_ack_o[saved_port] <= 1'b1;
           state <= S_IDLE;
         end

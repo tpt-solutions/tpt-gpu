@@ -46,8 +46,9 @@ module tpt_mmu (
   } tlb_entry_t;
 
   localparam TLB_ENTRIES = 64;
-  tlb_entry_t itlb [0:TLB_ENTRIES-1];
-  tlb_entry_t dtlb [0:TLB_ENTRIES-1];
+  // Packed arrays: iverilog cannot elaborate field selects on unpacked struct arrays
+  tlb_entry_t [TLB_ENTRIES-1:0] itlb;
+  tlb_entry_t [TLB_ENTRIES-1:0] dtlb;
 
   //--------------------------------------------------------------------------
   // Address space bypass for shared/local memory

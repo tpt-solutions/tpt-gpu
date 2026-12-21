@@ -96,6 +96,9 @@ module tpt_mem_ctrl #(
   cmd_t  cq_fifo [0:CQ_DEPTH-1];
   logic [$clog2(CQ_DEPTH)-1:0] cq_head, cq_tail;
   logic cq_empty, cq_full;
+  // Packed concatenation instead of a '{...} assignment pattern (iverilog-compatible)
+  cmd_t cq_in;
+  assign cq_in = {l2_addr_i, l2_wdata_i, l2_we_i};
 
   assign cq_empty = (cq_head == cq_tail);
   assign cq_full  = (cq_tail + 1'b1 == cq_head);
@@ -153,6 +156,9 @@ module tpt_mem_ctrl #(
   mc_state_t state;
 
   cmd_t cur_cmd;
+  // Head-of-queue command. cq_head only advances after CAS (S_WAIT_CAS /
+  // S_WR_DATA), so this is stable for every state that reads it.
+  assign cur_cmd = cq_fifo[cq_head];
 
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin
@@ -189,9 +195,7 @@ module tpt_mem_ctrl #(
           if (refresh_needed) begin
             state <= S_REF;
           end else if (l2_req_i && !cq_full) begin
-            cq_fifo[cq_tail] <= '{addr: l2_addr_i,
-                                   wdata: l2_wdata_i,
-                                   we: l2_we_i};
+            cq_fifo[cq_tail] <= cq_in;
             cq_tail <= cq_tail + 1'b1;
             state   <= S_CHECK_OPEN;
           end else if (!cq_empty) begin
@@ -207,7 +211,6 @@ module tpt_mem_ctrl #(
 
         // ----------------------------------------------------------------
         S_CHECK_OPEN: begin
-          cur_cmd = cq_fifo[cq_head];
           if (row_open[cur_cmd.addr[11:8]] &&
               open_row[cur_cmd.addr[11:8]] == cur_cmd.addr[26:12]) begin
             // Row already open — go direct to CAS
@@ -302,8 +305,7 @@ module tpt_mem_ctrl #(
     end
   end
 
-  assign phy_bank_o = (state == S_IDLE || state == S_INIT) ? '0 : cur_cmd.addr[11:8];
-  assign phy_row_o  = (state == S_IDLE || state == S_INIT) ? '0 : cur_cmd.addr[26:12];
-  assign phy_col_o  = (state == S_IDLE || state == S_INIT) ? '0 : cur_cmd.addr[36:27];
+  // phy_bank_o / phy_row_o / phy_col_o are registered in the FSM above
+  // (single driver; the former continuous assigns conflicted with it).
 
 endmodule : tpt_mem_ctrl

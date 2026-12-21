@@ -86,7 +86,7 @@ module tpt_tensor_unit (
   logic [15:0] mma_result [0:15];
 
   always_comb begin
-    mma_result = c_elems;
+    for (int i = 0; i < 16; i++) mma_result[i] = c_elems[i];  // element copy (iverilog)
 
     if (valid_i && mma_16x16x16) begin
       for (int i = 0; i < 16; i++) begin

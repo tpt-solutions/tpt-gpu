@@ -145,6 +145,9 @@ module tpt_gpu_top #(
       logic [3:0]  core_dmem_be;
 
       logic        ic_miss, dc_miss;
+      logic        dc_wb_valid;
+      logic [31:0] dc_wb_addr;
+      logic [511:0] dc_wb_data;
       logic [39:0] ic_fill_addr, dc_fill_addr;
       logic [511:0] ic_fill_data, dc_fill_data;
 
@@ -192,9 +195,9 @@ module tpt_gpu_top #(
           .fill_valid_i (l2_ack[sm*2+1]),
           .fill_addr_i  (l2_addr[sm*2+1][31:0]),
           .fill_data_i  (l2_rdata[sm*2+1]),
-          .wb_valid_o   (l2_we[sm*2+1]),   // dirty writeback → L2
-          .wb_addr_o    (l2_addr[sm*2+1]),
-          .wb_data_o    (l2_wdata[sm*2+1]),
+          .wb_valid_o   (dc_wb_valid),     // dirty writeback → L2
+          .wb_addr_o    (dc_wb_addr),
+          .wb_data_o    (dc_wb_data),
           .wb_ack_i     (l2_ack[sm*2+1]),
           .event_miss_o ()
       );
@@ -205,10 +208,12 @@ module tpt_gpu_top #(
       assign l2_addr [sm*2]   = {8'd0, core_imem_addr};
       assign l2_wdata[sm*2]   = '0;
 
-      // D-cache miss port (reads — writeback driven above by dc_wb_*)
-      assign l2_req  [sm*2+1] = dc_miss & ~l2_we[sm*2+1];
-      assign l2_addr [sm*2+1] = dc_miss ? {8'd0, core_dmem_addr} : l2_addr[sm*2+1];
-      assign l2_wdata[sm*2+1] = dc_miss ? '0 : l2_wdata[sm*2+1];
+      // D-cache L2 port: writeback has priority, otherwise miss read.
+      // Single driver per L2 port signal.
+      assign l2_req  [sm*2+1] = dc_wb_valid | dc_miss;
+      assign l2_we   [sm*2+1] = dc_wb_valid;
+      assign l2_addr [sm*2+1] = dc_wb_valid ? {8'd0, dc_wb_addr} : {8'd0, core_dmem_addr};
+      assign l2_wdata[sm*2+1] = dc_wb_valid ? dc_wb_data : '0;
 
     end : gen_sm
   endgenerate
