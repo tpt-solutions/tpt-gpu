@@ -1,0 +1,1301 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Hardware-agnostic full-stack GPU compute platform">
+      
+      
+      
+        <link rel="canonical" href="https://tpt-solutions.github.io/tpt-gpu/user-guide/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>TPT Script User Guide - TPT GPU Documentation</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#tpt-script-user-guide" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="TPT GPU Documentation" class="md-header__button md-logo" aria-label="TPT GPU Documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            TPT GPU Documentation
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              TPT Script User Guide
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/tpt-solutions/tpt-gpu" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    tpt-solutions/tpt-gpu
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../tutorials/01_introduction/" class="md-tabs__link">
+          
+  
+  
+  Tutorials
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer1_isa/spec/tpt_isa_spec.md" class="md-tabs__link">
+          
+  
+  
+  Specifications
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--lifted md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="TPT GPU Documentation" class="md-nav__button md-logo" aria-label="TPT GPU Documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    TPT GPU Documentation
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/tpt-solutions/tpt-gpu" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    tpt-solutions/tpt-gpu
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/01_introduction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specifications
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Specifications
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer1_isa/spec/tpt_isa_spec.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ISA Spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer3_tptc/spec/tptir_spec.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TPTIR Spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer4_tptr/spec/tptr_spec.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime Spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer5_tptp/spec/tptp_spec.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Primitives Spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer7_tptb/spec/tpts_spec.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TPT Script Spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="tpt-script-user-guide">TPT Script User Guide</h1>
+<p><strong>Version:</strong> 1.0<br />
+<strong>Last Updated:</strong> June 2026</p>
+<hr />
+<h2 id="table-of-contents">Table of Contents</h2>
+<ol>
+<li><a href="#1-getting-started">Getting Started</a></li>
+<li><a href="#2-language-basics">Language Basics</a></li>
+<li><a href="#3-type-system">Type System</a></li>
+<li><a href="#4-functions">Functions</a></li>
+<li><a href="#5-annotations">Annotations</a></li>
+<li><a href="#6-working-with-tensors">Working with Tensors</a></li>
+<li><a href="#7-gpu-kernels">GPU Kernels</a></li>
+<li><a href="#8-control-flow">Control Flow</a></li>
+<li><a href="#9-modules-imports">Modules &amp; Imports</a></li>
+<li><a href="#11-ide-setup">IDE Setup</a></li>
+<li><a href="#12-formatter-linter">Formatter &amp; Linter</a></li>
+<li><a href="#13-error-handling">Error Handling</a></li>
+<li><a href="#14-best-practices">Best Practices</a></li>
+<li><a href="#15-complete-examples">Complete Examples</a></li>
+</ol>
+<hr />
+<h2 id="1-getting-started">1. Getting Started</h2>
+<p>For cloning the repo, building the <code>tpt</code> CLI, and writing/compiling your first <code>.tpts</code> file, see the root <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/README.md#quick-start"><code>README.md</code></a> Quick Start — this guide picks up from there and focuses on the language itself. Prefer a live, no-install environment? Try the <a href="https://github.com/tpt-solutions/tpt-gpu/tree/master/crates/out-gpu-playground">browser playground</a>.</p>
+<h3 id="running-the-browser-playground">Running the Browser Playground</h3>
+<p>The playground is a WASM build of the layer7 compiler with a live editor, example kernels, and TPTIR/Rust/perf/error output tabs — no server round-trip required. To launch it locally:</p>
+<pre><code class="language-bash">cd crates/out-gpu-playground
+
+# Linux/macOS
+./build.sh
+# Windows
+./build.ps1
+
+# Serve the built directory (must be HTTP, not file://)
+python3 -m http.server 8080
+# open http://localhost:8080
+</code></pre>
+<p>See <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/crates/out-gpu-playground/README.md"><code>crates/out-gpu-playground/README.md</code></a> for details.</p>
+<h3 id="additional-tooling">Additional Tooling</h3>
+<p>Beyond the <code>tpt</code> CLI, layer7 also builds an LSP server, formatter, and linter:</p>
+<pre><code class="language-bash">cargo build -p tpt-gpu-script-lsp      # LSP server (see §11 IDE Setup)
+cargo build -p tpt-gpu-script-format   # Formatter/linter (see §12)
+
+cargo run -p tpt-gpu-script-format -- fmt hello.tpts
+cargo run -p tpt-gpu-script-format -- lint hello.tpts
+</code></pre>
+<h3 id="file-extension">File Extension</h3>
+<p>TPT Script files use the <code>.tpts</code> extension.</p>
+<hr />
+<h2 id="2-language-basics">2. Language Basics</h2>
+<h3 id="variables">Variables</h3>
+<p>Variables are declared with <code>let</code> and are immutable by default:</p>
+<pre><code class="language-tpts">let x = 42              // i64 (inferred)
+let y: f32 = 3.14       // explicit type
+let name = &quot;TPT&quot;        // string literal
+let flag: bool = true   // boolean
+</code></pre>
+<h3 id="comments">Comments</h3>
+<pre><code class="language-tpts">// This is a line comment
+
+/*
+ This is a block comment
+ that spans multiple lines
+*/
+</code></pre>
+<h3 id="operators">Operators</h3>
+<table>
+<thead>
+<tr>
+<th>Operator</th>
+<th>Description</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>+</code> <code>-</code> <code>*</code> <code>/</code> <code>%</code></td>
+<td>Arithmetic</td>
+<td><code>a + b</code>, <code>x * 2</code></td>
+</tr>
+<tr>
+<td><code>==</code> <code>!=</code> <code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code></td>
+<td>Comparison</td>
+<td><code>x == y</code>, <code>a &lt; b</code></td>
+</tr>
+<tr>
+<td><code>&amp;&amp;</code> <code>\|\|</code></td>
+<td>Logical</td>
+<td><code>a &amp;&amp; b</code>, <code>!x</code></td>
+</tr>
+<tr>
+<td><code>!</code></td>
+<td>Logical not</td>
+<td><code>!flag</code></td>
+</tr>
+<tr>
+<td><code>=</code></td>
+<td>Assignment (in let)</td>
+<td><code>let x = 5</code></td>
+</tr>
+<tr>
+<td><code>-&gt;</code></td>
+<td>Return type / arrow</td>
+<td><code>fn f() -&gt; f32</code></td>
+</tr>
+<tr>
+<td><code>..</code></td>
+<td>Range</td>
+<td><code>0..10</code></td>
+</tr>
+<tr>
+<td><code>..=</code></td>
+<td>Inclusive range</td>
+<td><code>0..=10</code></td>
+</tr>
+<tr>
+<td><code>.</code></td>
+<td>Field/method access</td>
+<td><code>tpt.zeros(...)</code></td>
+</tr>
+<tr>
+<td><code>::</code></td>
+<td>Path separator</td>
+<td><code>import tpt::nn</code></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="3-type-system">3. Type System</h2>
+<h3 id="primitive-types">Primitive Types</h3>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Description</th>
+<th>Example Literal</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>i8</code>, <code>i16</code>, <code>i32</code>, <code>i64</code></td>
+<td>Signed integers</td>
+<td><code>42</code>, <code>-10</code>, <code>1_000_000</code></td>
+</tr>
+<tr>
+<td><code>u8</code>, <code>u16</code>, <code>u32</code>, <code>u64</code></td>
+<td>Unsigned integers</td>
+<td><code>42u</code></td>
+</tr>
+<tr>
+<td><code>f16</code>, <code>bf16</code>, <code>f32</code>, <code>f64</code></td>
+<td>Floating point</td>
+<td><code>3.14</code>, <code>1.0e-5</code></td>
+</tr>
+<tr>
+<td><code>bool</code></td>
+<td>Boolean</td>
+<td><code>true</code>, <code>false</code></td>
+</tr>
+<tr>
+<td><code>index</code></td>
+<td>Platform index type</td>
+<td>(used internally)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="tensor-types">Tensor Types</h3>
+<p>Tensors are the primary data type. They are parameterized by element dtype and shape:</p>
+<pre><code class="language-tpts">Tensor[f32, 224, 224]       // 224x224 f32 image
+Tensor[f32, batch, seq, d]  // Symbolic batch/seq dimensions
+Tensor[i64, *]              // Dynamic-shaped 1D tensor
+Tensor[f32, 3, 224, 224]   // CHW image
+</code></pre>
+<h3 id="platform-types">Platform Types</h3>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Model</code></td>
+<td>A trained model loaded from disk</td>
+</tr>
+<tr>
+<td><code>DataLoader</code></td>
+<td>Iterable yielding training batches</td>
+</tr>
+<tr>
+<td><code>ComputeStream</code></td>
+<td>GPU command queue</td>
+</tr>
+<tr>
+<td><code>Optimizer</code></td>
+<td>Training optimizer (SGD, Adam, etc.)</td>
+</tr>
+<tr>
+<td><code>Checkpoint</code></td>
+<td>Model checkpoint for saving/restoring</td>
+</tr>
+</tbody>
+</table>
+<h3 id="type-inference">Type Inference</h3>
+<p>TPT Script infers types whenever possible:</p>
+<pre><code class="language-tpts">let x = 42          // inferred as i64
+let y = 3.14        // inferred as f64
+let z = x + 1       // inferred as i64
+</code></pre>
+<hr />
+<h2 id="4-functions">4. Functions</h2>
+<h3 id="declaration">Declaration</h3>
+<pre><code class="language-tpts">@doc(&quot;Add two numbers&quot;)
+fn add(a: f32, b: f32) -&gt; f32 {
+    return a + b
+}
+</code></pre>
+<h3 id="parameters">Parameters</h3>
+<p>Parameters are name-type pairs separated by commas:</p>
+<pre><code class="language-tpts">fn matmul(
+    a: Tensor[f32, m, k],
+    b: Tensor[f32, k, n],
+) -&gt; Tensor[f32, m, n] {
+    return tpt.matmul(a, b)
+}
+</code></pre>
+<h3 id="return-values">Return Values</h3>
+<p>Use <code>return</code> to return a value. The last expression in a block can also be returned:</p>
+<pre><code class="language-tpts">// Explicit return
+fn add(a: f32, b: f32) -&gt; f32 {
+    return a + b
+}
+
+// Expression return (no semicolon on last line)
+fn add(a: f32, b: f32) -&gt; f32 {
+    a + b
+}
+</code></pre>
+<hr />
+<h2 id="5-annotations">5. Annotations</h2>
+<p>Annotations provide metadata for functions and types. They are prefixed with <code>@</code>:</p>
+<h3 id="doc">@doc</h3>
+<p>Human-readable documentation (also used by AI agents):</p>
+<pre><code class="language-tpts">@doc(&quot;Compute softmax along the last dimension&quot;)
+fn softmax(x: Tensor[f32, batch, seq, d]) -&gt; Tensor[f32, batch, seq, d] {
+    return tpt.softmax(x, dim=-1)
+}
+</code></pre>
+<h3 id="input-output">@input / @output</h3>
+<p>Document function parameters and return values:</p>
+<pre><code class="language-tpts">fn matmul(
+    @input(&quot;Left matrix, shape [m, k]&quot;) a: Tensor[f32, m, k],
+    @input(&quot;Right matrix, shape [k, n]&quot;) b: Tensor[f32, k, n],
+) -&gt; @output(&quot;Result matrix, shape [m, n]&quot;) Tensor[f32, m, n] {
+    return tpt.matmul(a, b)
+}
+</code></pre>
+<h3 id="example">@example</h3>
+<p>Provide usage examples:</p>
+<pre><code class="language-tpts">@example(&quot;let y = relu(x)&quot;)
+fn relu(x: Tensor[f32, n]) -&gt; Tensor[f32, n] {
+    return tpt.relu(x)
+}
+</code></pre>
+<h3 id="constraint">@constraint</h3>
+<p>Compile-time constraints:</p>
+<pre><code class="language-tpts">@constraint(&quot;a.shape[1] == b.shape[0]&quot;, error=&quot;Inner dimensions must match&quot;)
+fn matmul(a: Tensor[f32, m, k], b: Tensor[f32, k, n]) -&gt; Tensor[f32, m, n] {
+    return tpt.matmul(a, b)
+}
+</code></pre>
+<h3 id="complexity-memory-flops">@complexity / @memory / @flops</h3>
+<p>Performance metadata:</p>
+<pre><code class="language-tpts">@complexity(&quot;O(m * n * k)&quot;)
+@memory(&quot;O(m * n)&quot;)
+@flops(&quot;2 * m * n * k&quot;)
+fn matmul(a: Tensor[f32, m, k], b: Tensor[f32, k, n]) -&gt; Tensor[f32, m, n] {
+    return tpt.matmul(a, b)
+}
+</code></pre>
+<h3 id="requires_gpu-requires_tensor_cores-min_vram_gb">@requires_gpu / @requires_tensor_cores / @min_vram_gb</h3>
+<p>Hardware requirements:</p>
+<pre><code class="language-tpts">@requires_gpu(true)
+@requires_tensor_cores(true)
+@min_vram_gb(16)
+fn train_step(model: Model, batch: DataLoader) {
+    // ...
+}
+</code></pre>
+<h3 id="distributed">@distributed</h3>
+<p>Distributed execution metadata:</p>
+<pre><code class="language-tpts">@distributed(strategy=&quot;fsdp&quot;, devices=8)
+@supports_distributed(true)
+@max_batch_size(512)
+fn train_epoch(model: Model, data: DataLoader) {
+    // ...
+}
+</code></pre>
+<h3 id="deploy">@deploy</h3>
+<p>Deployment target:</p>
+<pre><code class="language-tpts">@deploy(target=&quot;cloud&quot;, optimize=true)
+fn infer(model: Model, x: Tensor[f32, batch, seq]) -&gt; Tensor[i64, batch] {
+    tpt.no_grad {
+        let logits = model.forward(x)
+        return tpt.argmax(logits, dim=1)
+    }
+}
+</code></pre>
+<h3 id="differentiable-gradient_checkpoint">@differentiable / @gradient_checkpoint</h3>
+<p>Autodiff support:</p>
+<pre><code class="language-tpts">@differentiable(true)
+@gradient_checkpoint(enabled=true)
+fn transformer_block(x: Tensor[f32, seq, d]) -&gt; Tensor[f32, seq, d] {
+    // ...
+}
+</code></pre>
+<hr />
+<h2 id="6-working-with-tensors">6. Working with Tensors</h2>
+<h3 id="creating-tensors">Creating Tensors</h3>
+<pre><code class="language-tpts">let zeros = tpt.zeros([64, 32], dtype=f32)
+let ones = tpt.ones([3, 224, 224], dtype=f32)
+let random = tpt.randn([batch, seq, d])
+let arr = tpt.from_list([1.0, 2.0, 3.0, 4.0])
+let range = tpt.arange(0, 10)
+let eye = tpt.eye(64, dtype=f32)
+</code></pre>
+<h3 id="tensor-operations">Tensor Operations</h3>
+<pre><code class="language-tpts">let reshaped = tpt.reshape(x, [batch, seq * d])
+let transposed = tpt.transpose(x, 0, 1)
+let sliced = tpt.slice(x, [0..32, ..])
+let result = tpt.matmul(a, b)
+let activated = tpt.relu(x)
+let prob = tpt.softmax(x, dim=-1)
+</code></pre>
+<h3 id="indexing">Indexing</h3>
+<pre><code class="language-tpts">let row = x[0]
+let val = x[0, 0]
+let slice = x[0..32]
+</code></pre>
+<hr />
+<h2 id="7-gpu-kernels">7. GPU Kernels</h2>
+<p>Functions annotated with <code>@requires_gpu(true)</code> are compiled to TPTIR and executed on the GPU:</p>
+<pre><code class="language-tpts">@doc(&quot;Fused multiply-add&quot;)
+@requires_gpu(true)
+@complexity(&quot;O(n)&quot;)
+fn fused_mul_add(
+    a: Tensor[f32, n],
+    b: Tensor[f32, n],
+    c: Tensor[f32, n],
+) -&gt; Tensor[f32, n] {
+    return a * b + c
+}
+</code></pre>
+<hr />
+<h2 id="8-control-flow">8. Control Flow</h2>
+<h3 id="if-else">If / Else</h3>
+<pre><code class="language-tpts">if loss &gt; threshold {
+    tpt.print(&quot;Loss too high!&quot;)
+} else if loss &lt; 0.01 {
+    tpt.print(&quot;Converged!&quot;)
+} else {
+    tpt.print(&quot;Training...&quot;)
+}
+</code></pre>
+<h3 id="for-loop">For Loop</h3>
+<pre><code class="language-tpts">for i in 0..10 {
+    tpt.print(i)
+}
+
+for batch in data {
+    let loss = model.forward(batch)
+    loss.backward()
+    model.step()
+}
+</code></pre>
+<h3 id="while-loop">While Loop</h3>
+<pre><code class="language-tpts">while loss &gt; target_loss {
+    let batch = data.next()
+    loss = train_step(model, batch)
+}
+</code></pre>
+<h3 id="break-continue">Break / Continue</h3>
+<pre><code class="language-tpts">for i in 0..100 {
+    if i == 42 { break }
+    if i % 2 == 0 { continue }
+    process(i)
+}
+</code></pre>
+<hr />
+<h2 id="9-modules-imports">9. Modules &amp; Imports</h2>
+<pre><code class="language-tpts">import tpt
+import tpt::nn
+import model::transformer as tr
+</code></pre>
+<hr />
+<h2 id="11-ide-setup">11. IDE Setup</h2>
+<h3 id="vscode-extension">VSCode Extension</h3>
+<ol>
+<li>Install the TPT Script extension</li>
+<li>Features: syntax highlighting, completion, hover, go-to-definition, formatting, diagnostics</li>
+<li>Configure LSP server path in settings:</li>
+</ol>
+<pre><code class="language-json">{
+  &quot;tpt-gpu-lsp.serverPath&quot;: &quot;/path/to/tpt-gpu-lsp&quot;
+}
+</code></pre>
+<h3 id="building-the-extension">Building the Extension</h3>
+<pre><code class="language-bash">cd v/tpt-vscode
+npm install
+npm run compile
+# Press F5 in VSCode to launch Extension Development Host
+</code></pre>
+<hr />
+<h2 id="12-formatter-linter">12. Formatter &amp; Linter</h2>
+<h3 id="using-the-formatter">Using the Formatter</h3>
+<pre><code class="language-bash">cargo run -p tpt-gpu-script-format -- fmt input.tpts
+cargo run -p tpt-gpu-script-format -- fmt --in-place input.tpts
+</code></pre>
+<h3 id="using-the-linter">Using the Linter</h3>
+<pre><code class="language-bash">cargo run -p tpt-gpu-script-format -- lint input.tpts
+</code></pre>
+<h3 id="lint-rules">Lint Rules</h3>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Severity</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>missing_doc</code></td>
+<td>Warning</td>
+<td>Function missing @doc</td>
+</tr>
+<tr>
+<td><code>naming_convention</code></td>
+<td>Info</td>
+<td>Should use snake_case</td>
+</tr>
+<tr>
+<td><code>line_too_long</code></td>
+<td>Info</td>
+<td>Line exceeds 100 chars</td>
+</tr>
+<tr>
+<td><code>trailing_whitespace</code></td>
+<td>Info</td>
+<td>Trailing whitespace</td>
+</tr>
+<tr>
+<td><code>missing_return</code></td>
+<td>Warning</td>
+<td>Missing return statement</td>
+</tr>
+<tr>
+<td><code>unnecessary_semicolon</code></td>
+<td>Info</td>
+<td>Semicolon after <code>}</code></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="13-error-handling">13. Error Handling</h2>
+<p>TPT Script provides structured error objects with:
+- <strong>Error code</strong>: Machine-readable (e.g., <code>SHAPE_MISMATCH</code>)
+- <strong>Message</strong>: Human-readable description
+- <strong>Location</strong>: File, line, and column
+- <strong>Suggestions</strong>: List of possible fixes
+- <strong>Fix code</strong>: Auto-fix suggestion</p>
+<h3 id="error-code-reference">Error Code Reference</h3>
+<table>
+<thead>
+<tr>
+<th>Code</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SHAPE_MISMATCH</code></td>
+<td>Tensor dimensions incompatible</td>
+</tr>
+<tr>
+<td><code>DTYPE_MISMATCH</code></td>
+<td>Operand dtypes incompatible</td>
+</tr>
+<tr>
+<td><code>TYPE_ERROR</code></td>
+<td>Type checking failure</td>
+</tr>
+<tr>
+<td><code>CONSTRAINT_VIOLATION</code></td>
+<td>@constraint violated</td>
+</tr>
+<tr>
+<td><code>UNDEFINED_VARIABLE</code></td>
+<td>Variable not in scope</td>
+</tr>
+<tr>
+<td><code>PARSE_ERROR</code></td>
+<td>Syntax error</td>
+</tr>
+<tr>
+<td><code>LEX_ERROR</code></td>
+<td>Tokenization error</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="14-best-practices">14. Best Practices</h2>
+<ol>
+<li><strong>Always use @doc</strong> - Every public function should have documentation</li>
+<li><strong>Use type annotations</strong> - Catch errors early with explicit types</li>
+<li><strong>Add constraints</strong> - Use <code>@constraint</code> for shape validation</li>
+<li><strong>Add performance metadata</strong> - <code>@complexity</code>, <code>@memory</code>, <code>@flops</code></li>
+<li><strong>Organize into modules</strong> - Keep related code together</li>
+<li><strong>Use no_grad for inference</strong> - Avoids unnecessary gradient computation</li>
+<li><strong>Format your code</strong> - Use <code>tpt-gpu-script-format</code> for consistent style</li>
+<li><strong>Lint early and often</strong> - Catch style issues before they become habits</li>
+</ol>
+<hr />
+<h2 id="15-complete-examples">15. Complete Examples</h2>
+<h3 id="transformer-attention-head">Transformer Attention Head</h3>
+<pre><code class="language-tpts">import tpt
+
+@doc(&quot;Single transformer attention head&quot;)
+@requires_gpu(true)
+@requires_tensor_cores(true)
+@differentiable(true)
+@complexity(&quot;O(seq^2 * d_k)&quot;)
+fn attention_head(
+    q: Tensor[f32, batch, seq, d_k],
+    k: Tensor[f32, batch, seq, d_k],
+    v: Tensor[f32, batch, seq, d_v],
+) -&gt; Tensor[f32, batch, seq, d_v] {
+    let scale = tpt.sqrt(tpt.cast(d_k, dtype=f32))
+    return tpt.attention(q, k, v, 1.0 / scale)
+}
+</code></pre>
+<h3 id="training-loop">Training Loop</h3>
+<pre><code class="language-tpts">import tpt
+import tpt.optim
+
+@doc(&quot;Train a model for one full epoch&quot;)
+@requires_gpu(true)
+@requires_tensor_cores(true)
+@min_vram_gb(16)
+@supports_distributed(true)
+@max_batch_size(512)
+@distributed(strategy=&quot;fsdp&quot;, devices=8)
+fn train_epoch(
+    model: Model,
+    data: DataLoader,
+    lr: f32,
+) -&gt; f32 {
+    let optimizer = tpt.optim.Adam(lr=lr)
+    let mut total_loss = 0.0
+    let mut count = 0
+
+    for batch in data {
+        let logits = model.forward(batch.input)
+        let loss = tpt.cross_entropy(logits, batch.labels)
+        loss.backward()
+        optimizer.step(model)
+        optimizer.zero_grad(model)
+        total_loss = total_loss + loss
+        count = count + 1
+    }
+
+    return total_loss / tpt.cast(count, dtype=f32)
+}
+</code></pre>
+<h3 id="inference-pipeline">Inference Pipeline</h3>
+<pre><code class="language-tpts">import tpt
+
+@doc(&quot;Run inference on a single input&quot;)
+@requires_gpu(true)
+@deploy(target=&quot;cloud&quot;, optimize=true)
+fn predict(model: Model, x: Tensor[f32, 1, seq]) -&gt; Tensor[i64, 1] {
+    tpt.no_grad {
+        let logits = model.forward(x)
+        return tpt.argmax(logits, dim=-1)
+    }
+}
+</code></pre>
+<hr />
+<p><em>For the complete language specification, see <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer7_tptb/spec/tpts_spec.md">layer7_tptb/spec/tpts_spec.md</a>.</em></p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "toc.integrate", "search.highlight"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

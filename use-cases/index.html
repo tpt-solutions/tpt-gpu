@@ -1,0 +1,880 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Hardware-agnostic full-stack GPU compute platform">
+      
+      
+      
+        <link rel="canonical" href="https://tpt-solutions.github.io/tpt-gpu/use-cases/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Use Cases - TPT GPU Documentation</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#use-cases" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="TPT GPU Documentation" class="md-header__button md-logo" aria-label="TPT GPU Documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            TPT GPU Documentation
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Use Cases
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/tpt-solutions/tpt-gpu" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    tpt-solutions/tpt-gpu
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../tutorials/01_introduction/" class="md-tabs__link">
+          
+  
+  
+  Tutorials
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer1_isa/spec/tpt_isa_spec.md" class="md-tabs__link">
+          
+  
+  
+  Specifications
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--lifted md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="TPT GPU Documentation" class="md-nav__button md-logo" aria-label="TPT GPU Documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    TPT GPU Documentation
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/tpt-solutions/tpt-gpu" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    tpt-solutions/tpt-gpu
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/01_introduction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specifications
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Specifications
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer1_isa/spec/tpt_isa_spec.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ISA Spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer3_tptc/spec/tptir_spec.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TPTIR Spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer4_tptr/spec/tptr_spec.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime Spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer5_tptp/spec/tptp_spec.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Primitives Spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer7_tptb/spec/tpts_spec.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TPT Script Spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="use-cases">Use Cases</h1>
+<p>Runnable, end-to-end starting points, organized by what you're trying to do. Each links to the exact file or command that demonstrates it. If you haven't yet, do the root <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/README.md#quick-start"><code>README.md</code></a> Quick Start first.</p>
+<h2 id="write-and-run-a-gpu-kernel-in-tpt-script">Write and run a GPU kernel in TPT Script</h2>
+<table>
+<thead>
+<tr>
+<th>Use case</th>
+<th>Start here</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Your first tensor program (host + GPU)</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer7_tptb/examples/01_hello_tensor.tpts"><code>layer7_tptb/examples/01_hello_tensor.tpts</code></a></td>
+</tr>
+<tr>
+<td>Write a custom GPU kernel</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer7_tptb/examples/02_custom_kernel.tpts"><code>layer7_tptb/examples/02_custom_kernel.tpts</code></a></td>
+</tr>
+<tr>
+<td>Multi-head attention transformer block</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer7_tptb/examples/03_transformer_block.tpts"><code>layer7_tptb/examples/03_transformer_block.tpts</code></a></td>
+</tr>
+<tr>
+<td>Full supervised training loop</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer7_tptb/examples/04_training_loop.tpts"><code>layer7_tptb/examples/04_training_loop.tpts</code></a></td>
+</tr>
+<tr>
+<td>FSDP across 8 GPUs</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer7_tptb/examples/distributed/fsdp_8gpu.tpts"><code>layer7_tptb/examples/distributed/fsdp_8gpu.tpts</code></a></td>
+</tr>
+<tr>
+<td>Pipeline parallelism (4 stages)</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer7_tptb/examples/distributed/pipeline_parallel.tpts"><code>layer7_tptb/examples/distributed/pipeline_parallel.tpts</code></a></td>
+</tr>
+<tr>
+<td>Try it in the browser</td>
+<td>Hosted at <a href="https://tpt-solutions.github.io/tpt-gpu/playground/"><code>tpt-solutions.github.io/tpt-gpu/playground/</code></a>, or run a local WASM build from <a href="https://github.com/tpt-solutions/tpt-gpu/tree/master/crates/out-gpu-playground"><code>crates/out-gpu-playground/</code></a></td>
+</tr>
+</tbody>
+</table>
+<p>Run any <code>.tpts</code> example with <code>tpt check &lt;file&gt;</code> then <code>tpt compile &lt;file&gt; -o out/</code> — see <a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer7_tptb/examples/README.md"><code>layer7_tptb/examples/README.md</code></a>.</p>
+<h2 id="no-gpu-cpu-fallback-works">No GPU? CPU fallback works</h2>
+<p>All layers run without GPU hardware, so you can develop, test, and validate before bringing up silicon:</p>
+<table>
+<thead>
+<tr>
+<th>Need</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Run every primitive kernel on CPU</td>
+<td><code>cargo build -p tpt-gpu-primitives --features sim</code> — scalar fallbacks for GEMM, Attention, Conv2D/3D, norm layers, verified by the same correctness tests as the accelerated paths</td>
+</tr>
+<tr>
+<td>Check that the fallback path is correct</td>
+<td><code>cargo test -p tpt-gpu-primitives --features sim</code></td>
+</tr>
+<tr>
+<td>Run LLM inference without a GPU</td>
+<td><code>GpuInferenceEngine</code> routes CUDA → ROCm → Metal → TPTIR/CPU fallback automatically; the full pipeline (arch templates, KV cache, RoPE) runs on the fallback kernels</td>
+</tr>
+<tr>
+<td>Check your environment is ready</td>
+<td><code>cargo run -p tpt-gpu-doctor</code> — reports PASS/FAIL/WARN for toolchain, fmt/clippy gates, and vendor SDKs</td>
+</tr>
+<tr>
+<td>Try the Python API on CPU</td>
+<td><code>tptr</code> imports without a GPU; the layer6 suite (143 passing) exercises the CPU path</td>
+</tr>
+</tbody>
+</table>
+<h2 id="call-tpt-gpu-from-python-pytorch">Call TPT GPU from Python / PyTorch</h2>
+<table>
+<thead>
+<tr>
+<th>Use case</th>
+<th>Start here</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Basic Python API usage (<code>tptr</code> package)</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer6_framework/examples/basic_usage.py"><code>layer6_framework/examples/basic_usage.py</code></a></td>
+</tr>
+<tr>
+<td>Interop with existing PyTorch code</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/layer6_framework/examples/pytorch_interop.py"><code>layer6_framework/examples/pytorch_interop.py</code></a></td>
+</tr>
+</tbody>
+</table>
+<p>See also tutorials <a href="../tutorials/09_python_api/">9 (Python API)</a> and <a href="../tutorials/10_pytorch_integration/">10 (PyTorch Integration)</a>.</p>
+<h2 id="run-inference-on-a-local-llm-gguf">Run inference on a local LLM (GGUF)</h2>
+<table>
+<thead>
+<tr>
+<th>Use case</th>
+<th>Start here</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Download and register a GGUF model once, shared across tools</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/crates/tpt-gpu-model-registry/README.md"><code>crates/tpt-gpu-model-registry/README.md</code></a></td>
+</tr>
+<tr>
+<td>Quantize/optimize a model within a quality budget</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/crates/tpt-gpu-model-optimizer/docs/developer-portal.md"><code>crates/tpt-gpu-model-optimizer/docs/developer-portal.md</code></a></td>
+</tr>
+<tr>
+<td>See which model architectures are supported for inference</td>
+<td><code>crates/tpt-gpu-runtime/src/arch.rs</code> (maps GGUF <code>general.architecture</code> → forward-pass template — LLaMA 3, Mistral, Qwen2, Phi-3, Gemma 2)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="benchmark-and-tune-kernels">Benchmark and tune kernels</h2>
+<table>
+<thead>
+<tr>
+<th>Use case</th>
+<th>Start here</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Run the community benchmark suite against your GPU</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/crates/tpt-gpu-bench/README.md"><code>crates/tpt-gpu-bench/README.md</code></a> — try <code>examples/quick_smoke.toml</code> first</td>
+</tr>
+<tr>
+<td>Generate a new kernel from a template or AI pipeline</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/crates/tpt-gpu-kernelgen/README.md"><code>crates/tpt-gpu-kernelgen/README.md</code></a></td>
+</tr>
+<tr>
+<td>Auto-tune a kernel's launch parameters</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/crates/tpt-gpu-kernel-optimizer/README.md"><code>crates/tpt-gpu-kernel-optimizer/README.md</code></a></td>
+</tr>
+<tr>
+<td>See how TPT GEMM compares to cuBLAS</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/GEMM_VS_CUBLAS_IMPLEMENTATION.md"><code>GEMM_VS_CUBLAS_IMPLEMENTATION.md</code></a></td>
+</tr>
+<tr>
+<td>Rust-level primitive benchmarks (GEMM, Attention, Conv2D/3D)</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/tree/master/crates/tpt-gpu-primitives/examples"><code>crates/tpt-gpu-primitives/examples/</code></a> and <a href="https://github.com/tpt-solutions/tpt-gpu/tree/master/crates/out-gpu-primitives-benches/src/examples"><code>crates/out-gpu-primitives-benches/src/examples/</code></a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="certify-a-new-hardware-vendor-backend">Certify a new hardware vendor backend</h2>
+<table>
+<thead>
+<tr>
+<th>Use case</th>
+<th>Start here</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Run Tier 1–3 certification tests against a vendor backend</td>
+<td><a href="https://github.com/tpt-solutions/tpt-gpu/blob/master/crates/tpt-gpu-vendor-cert/README.md"><code>crates/tpt-gpu-vendor-cert/README.md</code></a></td>
+</tr>
+<tr>
+<td>Read the vendor certification program requirements</td>
+<td><a href="../vendor/VENDOR_PROGRAM/"><code>docs/vendor/VENDOR_PROGRAM.md</code></a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="going-deeper">Going deeper</h2>
+<p>For a structured, layer-by-layer walkthrough of the whole platform (17 tutorials, ~17 hours), see <a href="../tutorials/"><code>docs/tutorials/README.md</code></a>. For the full TPT Script language reference, see <a href="../user-guide/"><code>docs/user-guide.md</code></a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "toc.integrate", "search.highlight"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
