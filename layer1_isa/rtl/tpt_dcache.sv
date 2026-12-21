@@ -65,7 +65,7 @@ module tpt_dcache (
   // Address decomposition
   //--------------------------------------------------------------------------
   logic [SET_IDX_W-1:0]    req_set;
-  logic [LINE_OFFSET_W-1:0] req_word;
+  logic [$clog2(LINE_WORDS)-1:0] req_word;  // word index within a line
   logic [TAG_W-1:0]        req_tag;
 
   assign req_set  = addr_i[LINE_OFFSET_W+SET_IDX_W-1:LINE_OFFSET_W];
@@ -121,18 +121,6 @@ module tpt_dcache (
     end
   end
 
-  //--------------------------------------------------------------------------
-  // Write hit — update cache line with byte enables
-  //--------------------------------------------------------------------------
-  always_ff @(posedge clk_i) begin
-    if (req_i && cache_hit && we_i) begin
-      if (be_i[0]) data[req_set][hit_way][req_word][7:0]   <= wdata_i[7:0];
-      if (be_i[1]) data[req_set][hit_way][req_word][15:8]  <= wdata_i[15:8];
-      if (be_i[2]) data[req_set][hit_way][req_word][23:16] <= wdata_i[23:16];
-      if (be_i[3]) data[req_set][hit_way][req_word][31:24] <= wdata_i[31:24];
-      dirty[req_set][hit_way] <= 1'b1;
-    end
-  end
 
   //--------------------------------------------------------------------------
   // Cache fill (from L2/memory on miss)
@@ -145,6 +133,17 @@ module tpt_dcache (
   assign fill_set = fill_addr_i[LINE_OFFSET_W+SET_IDX_W-1:LINE_OFFSET_W];
   assign fill_tag = fill_addr_i[31:LINE_OFFSET_W+SET_IDX_W];
 
+  // Victim way: first invalid way, otherwise the LRU way. Combinational so the
+  // clocked block below uses non-blocking assignments only.
+  always_comb begin
+    replace_way = lru[fill_set][1:0];
+    for (int w = 0; w < NUM_WAYS; w++) begin
+      if (!valids[fill_set][w]) replace_way = 2'(w);
+    end
+  end
+
+  // Single clocked block drives the tag/valid/dirty/data arrays (write hits and
+  // fills), avoiding multiple drivers of the same arrays.
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin
       for (int s = 0; s < NUM_SETS; s++) begin
@@ -155,15 +154,18 @@ module tpt_dcache (
           lru[s]       <= '0;
         end
       end
-    end else if (fill_valid_i) begin
-      // Find invalid way or use LRU
-      replace_way = lru[fill_set][1:0];
-      for (int w = 0; w < NUM_WAYS; w++) begin
-        if (!valids[fill_set][w]) begin
-          replace_way = 2'(w);
-        end
+    end else begin
+      // Write hit — update the line with byte enables. Placed before the fill so
+      // that a fill to the same way takes precedence.
+      if (req_i && cache_hit && we_i) begin
+        if (be_i[0]) data[req_set][hit_way][req_word][7:0]   <= wdata_i[7:0];
+        if (be_i[1]) data[req_set][hit_way][req_word][15:8]  <= wdata_i[15:8];
+        if (be_i[2]) data[req_set][hit_way][req_word][23:16] <= wdata_i[23:16];
+        if (be_i[3]) data[req_set][hit_way][req_word][31:24] <= wdata_i[31:24];
+        dirty[req_set][hit_way] <= 1'b1;
       end
 
+      if (fill_valid_i) begin
       tags[fill_set][replace_way]   <= fill_tag;
       valids[fill_set][replace_way] <= 1'b1;
       dirty[fill_set][replace_way]  <= 1'b0;
@@ -173,6 +175,7 @@ module tpt_dcache (
       end
 
       lru[fill_set] <= lru[fill_set] + 4'd1;
+      end
     end
   end
 

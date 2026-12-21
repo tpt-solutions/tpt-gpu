@@ -56,7 +56,7 @@ module tpt_icache (
   // Address decomposition
   //--------------------------------------------------------------------------
   logic [SET_IDX_W-1:0]  req_set;
-  logic [LINE_OFFSET_W-1:0] req_offset;
+  logic [$clog2(LINE_WORDS)-1:0] req_offset;  // word index within a line
   logic [TAG_W-1:0]       req_tag;
 
   assign req_set    = addr_i[LINE_OFFSET_W+SET_IDX_W-1:LINE_OFFSET_W];
@@ -117,6 +117,14 @@ module tpt_icache (
   assign fill_set = fill_addr_i[LINE_OFFSET_W+SET_IDX_W-1:LINE_OFFSET_W];
   assign fill_tag = fill_addr_i[31:LINE_OFFSET_W+SET_IDX_W];
 
+  // Victim way: first invalid way, otherwise the LRU way (combinational).
+  always_comb begin
+    replace_way = lru[fill_set][1:0];
+    for (int w = 0; w < NUM_WAYS; w++) begin
+      if (!valids[fill_set][w]) replace_way = 2'(w);
+    end
+  end
+
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin
       for (int s = 0; s < NUM_SETS; s++) begin
@@ -127,14 +135,6 @@ module tpt_icache (
         end
       end
     end else if (fill_valid_i) begin
-      // Find invalid way or use LRU
-      replace_way = lru[fill_set][1:0];
-      for (int w = 0; w < NUM_WAYS; w++) begin
-        if (!valids[fill_set][w]) begin
-          replace_way = 2'(w);
-        end
-      end
-
       tags[fill_set][replace_way]   <= fill_tag;
       valids[fill_set][replace_way] <= 1'b1;
 

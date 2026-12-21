@@ -71,6 +71,7 @@ module tpt_warp_sched (
   logic        warp_mem_bound [0:NUM_WARPS-1];
 
   logic [5:0]  rr_ptr;
+  logic [5:0]  idx;             // scan index (6 bits: wraps modulo NUM_WARPS = 64)
   logic [5:0]  selected_warp;
   logic [5:0]  next_rr_ptr;
   logic        found_ready;
@@ -79,6 +80,7 @@ module tpt_warp_sched (
   // Warp selection — round-robin with priority boost for memory-bound warps
   //--------------------------------------------------------------------------
   always_comb begin
+    idx           = '0;
     selected_warp = '0;
     found_ready   = 1'b0;
     next_rr_ptr   = rr_ptr;
@@ -86,23 +88,21 @@ module tpt_warp_sched (
     if (sched_enable_i) begin
       // Priority 1: Memory-bound ready warps get priority boost
       for (int i = 0; i < NUM_WARPS && !found_ready; i++) begin
-        logic [5:0] idx;
-        idx = (rr_ptr + 5'(i)) % NUM_WARPS;
+        idx = rr_ptr + 6'(i);
         if (warp_state[idx] == WARP_READY && warp_mem_bound[idx]) begin
           selected_warp = idx;
           found_ready   = 1'b1;
-          next_rr_ptr   = idx + 5'd1;
+          next_rr_ptr   = idx + 6'd1;
         end
       end
 
       // Priority 2: Any ready warp (round-robin)
       for (int i = 0; i < NUM_WARPS && !found_ready; i++) begin
-        logic [5:0] idx;
-        idx = (rr_ptr + 5'(i)) % NUM_WARPS;
+        idx = rr_ptr + 6'(i);
         if (warp_state[idx] == WARP_READY) begin
           selected_warp = idx;
           found_ready   = 1'b1;
-          next_rr_ptr   = idx + 5'd1;
+          next_rr_ptr   = idx + 6'd1;
         end
       end
     end
@@ -125,6 +125,17 @@ module tpt_warp_sched (
       end
     end else begin
       rr_ptr <= next_rr_ptr;
+
+      // Stalled warps become ready when they are not selected (simulates memory
+      // latency completion; a real design would use LSU completion signals).
+      // This is the only driver of warp_state / warp_mem_bound besides the
+      // updates below, which come later in this block and take priority.
+      for (int j = 0; j < NUM_WARPS; j++) begin
+        if (warp_state[j] == WARP_STALLED && j != selected_warp) begin
+          warp_state[j]     <= WARP_READY;
+          warp_mem_bound[j] <= 1'b0;
+        end
+      end
 
       // Handle dispatch of new warps
       if (dispatch_valid_i) begin
@@ -181,24 +192,6 @@ module tpt_warp_sched (
       if (warp_state[i] != WARP_DONE) begin
         warp_active_o[i] = 1'b1;
         num_active_warps_o = num_active_warps_o + 5'd1;
-      end
-    end
-  end
-
-  //--------------------------------------------------------------------------
-  // Stalled warps become ready when they are not selected (simulates
-  // memory latency completion — a real design would have a completion signal)
-  //--------------------------------------------------------------------------
-  integer i;
-  always_ff @(posedge clk_i) begin
-    if (rst_n_i) begin
-      for (i = 0; i < NUM_WARPS; i++) begin
-        // Auto-recover stalled warps after 1 cycle (simplified)
-        // In real silicon, this would be driven by LSU completion signals
-        if (warp_state[i] == WARP_STALLED && i != selected_warp) begin
-          warp_state[i] <= WARP_READY;
-          warp_mem_bound[i] <= 1'b0;
-        end
       end
     end
   end
