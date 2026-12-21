@@ -105,6 +105,18 @@ module tpt_tb;
   // Test stimulus and monitoring
   //--------------------------------------------------------------------------
   int cycle_count;
+  int fail_count;
+
+  // Compare one observed value with its expected value; log and count mismatches.
+  task automatic check_val(input string name,
+                           input logic [31:0] got,
+                           input logic [31:0] want);
+    if (got !== want) begin
+      fail_count++;
+      $display("  MISMATCH %-14s expected %0d (0x%0h), got %0d (0x%0h)",
+               name, want, want, got, got);
+    end
+  endtask
 
   initial begin
     // Dump waveforms
@@ -140,18 +152,55 @@ module tpt_tb;
 
     $display("========================================");
 
-    // Verify results
-    if (data_mem[4] == 32'd120 && data_mem[5] == 32'd100) begin
-      $display("PASS: All tests completed successfully.");
+    // Verify results. Expected values are the arithmetic results of
+    // programs/simple_add.asm (not the comments in it, one of which is wrong:
+    // 10 << 20 is 0x00A00000).
+    fail_count = 0;
+
+    // Test 1: integer ALU and loads
+    check_val("R1",  dut.regfile_inst.regs[1],  32'd0);     // LW from mem[0]
+    check_val("R2",  dut.regfile_inst.regs[2],  32'd10);    // LW from mem[1]
+    check_val("R3",  dut.regfile_inst.regs[3],  32'd20);    // LW from mem[2]
+    check_val("R4",  dut.regfile_inst.regs[4],  32'd30);    // LW from mem[3]
+    check_val("R5",  dut.regfile_inst.regs[5],  32'd30);    // R2 + R3
+    check_val("R6",  dut.regfile_inst.regs[6],  32'd60);    // R4 + R5
+    check_val("R7",  dut.regfile_inst.regs[7],  32'd70);    // R6 + R2
+    check_val("R8",  dut.regfile_inst.regs[8],  32'd100);   // (R7 + R3) + R2
+    check_val("R9",  dut.regfile_inst.regs[9],  32'd130);   // R8 + R4
+    check_val("R10", dut.regfile_inst.regs[10], 32'd120);   // R9 - R2
+
+    // Test 2: bitwise and shift
+    check_val("R11", dut.regfile_inst.regs[11], 32'd10);    // LW from mem[1]
+    check_val("R12", dut.regfile_inst.regs[12], 32'd20);    // LW from mem[2]
+    check_val("R13", dut.regfile_inst.regs[13], 32'd0);     // 10 & 20
+    check_val("R14", dut.regfile_inst.regs[14], 32'd30);    // 10 | 20
+    check_val("R15", dut.regfile_inst.regs[15], 32'd30);    // 10 ^ 20
+    check_val("R16", dut.regfile_inst.regs[16], 32'h00A0_0000); // 10 << 20
+    check_val("R17", dut.regfile_inst.regs[17], 32'd10);    // R16 >> 20
+
+    // Test 3: immediates
+    check_val("R18", dut.regfile_inst.regs[18], 32'd42);    // 0 + 42
+    check_val("R19", dut.regfile_inst.regs[19], 32'd50);    // R18 + 8
+    check_val("R20", dut.regfile_inst.regs[20], 32'd30);    // R19 - 20
+
+    // Test 4: multiply
+    check_val("R21", dut.regfile_inst.regs[21], 32'd200);   // 10 * 20
+
+    // Stores from the program (base R0 + offset)
+    check_val("data_mem[4]", data_mem[4], 32'd120);         // R10
+    check_val("data_mem[5]", data_mem[5], 32'd100);         // R8
+    check_val("data_mem[6]", data_mem[6], 32'd200);         // R21
+
+    $display("========================================");
+    if (fail_count == 0) begin
+      $display("PASS: All checks passed.");
       $display("========================================");
       $finish;
     end else begin
-      $display("FAIL: Test results mismatch.");
-      $display("  Expected data_mem[4] = 120, got %0d", data_mem[4]);
-      $display("  Expected data_mem[5] = 100, got %0d", data_mem[5]);
+      $display("FAIL: %0d check(s) mismatched.", fail_count);
       $display("========================================");
       // $fatal exits with a nonzero status, so make/CI report the failure.
-      $fatal(1, "tpt_tb: test results mismatch");
+      $fatal(1, "tpt_tb: %0d check(s) mismatched", fail_count);
     end
   end
 
