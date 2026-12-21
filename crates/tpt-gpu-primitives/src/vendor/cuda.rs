@@ -400,11 +400,12 @@ impl VendorLibrary for CudaBackend {
             let mut d_a = 0u64;
             let mut d_b = 0u64;
             let mut d_c = 0u64;
+            // With beta != 0 the GEMM reads C, so upload its current values rather than leaving
+            // the device buffer uninitialised.
+            let host_c_in = read_f32(c)?;
             self.stage_in(&host_a, &mut d_a)?;
             self.stage_in(&host_b, &mut d_b)?;
-            if unsafe { (self.syms.cu_mem_alloc)(&mut d_c, host_c.len() * 4) } != CUDA_SUCCESS {
-                return Err(TptpError::device_error("cuMemAlloc(C) failed"));
-            }
+            self.stage_in(&host_c_in, &mut d_c)?;
 
             let lda = k as i32;
             let ldb = n as i32;
@@ -473,20 +474,19 @@ impl VendorLibrary for CudaBackend {
         #[cfg(feature = "cuda")]
         {
             self.make_current()?;
-            // Standard scaled-dot-product attention:
-            //   scores = scale * (Q @ K^T)         [seq_len x seq_len]  (cuBLAS GEMM)
-            //   attn   = softmax(scores, axis=-1)  (host reduction)
-            //   out    = attn @ V                  [seq_len x d_k]       (cuBLAS GEMM)
-            // The dominant matmul work runs on the GPU; softmax is applied on
-            // the host staging buffer (a cuDNN/custom-kernel path is a future
-            // optimization and not required for correctness).
-            let qd = q
-                .dim(0)
-                .ok_or_else(|| TptpError::shape_error("Q missing dim0"))?;
-            let dk = q
+            // Scaled dot-product attention in three steps:
+            //   scores = scale * Q @ K^T   (cuBLAS GEMM, device memory)
+            //   attn   = softmax(scores)   (host reduction over each row)
+            //   out    = attn @ V          (cuBLAS GEMM, device memory)
+            // Buffers are row-major. cuBLAS is column-major, so a row-major matrix is passed as its
+            // transpose: that is why K comes first in the QK^T product and V first in the AV one.
+            let dq_cols = q
                 .dim(1)
                 .ok_or_else(|| TptpError::shape_error("Q missing dim1"))?;
-            if qd != seq_len || dk != d_k {
+            let dv_cols = v
+                .dim(1)
+                .ok_or_else(|| TptpError::shape_error("V missing dim1"))?;
+            if q.dim(0) != Some(seq_len) || dq_cols != d_k {
                 return Err(TptpError::shape_error(
                     "Q shape mismatch (expected [seq_len, d_k])",
                 ));
@@ -494,10 +494,10 @@ impl VendorLibrary for CudaBackend {
             if k.dim(0) != Some(seq_len) || k.dim(1) != Some(d_k) {
                 return Err(TptpError::shape_error("K shape mismatch"));
             }
-            if v.dim(0) != Some(seq_len) || v.dim(1) != Some(d_k) {
-                return Err(TptpError::shape_error("V shape mismatch"));
+            if v.dim(0) != Some(seq_len) {
+                return Err(TptpError::shape_error("V shape mismatch (expected [seq_len, d_v])"));
             }
-            if output.dim(0) != Some(seq_len) || output.dim(1) != Some(d_k) {
+            if output.dim(0) != Some(seq_len) || output.dim(1) != Some(dv_cols) {
                 return Err(TptpError::shape_error("output shape mismatch"));
             }
 
@@ -505,50 +505,52 @@ impl VendorLibrary for CudaBackend {
             let hk = read_f32(k)?;
             let hv = read_f32(v)?;
             let mut scores = vec![0f32; seq_len * seq_len];
+            let mut out = vec![0f32; seq_len * dv_cols];
 
-            // scores = scale * Q @ K^T  (GEMM on GPU).
             let mut d_q = 0u64;
-            let mut d_kptr = 0u64;
+            let mut d_key = 0u64;
             let mut d_s = 0u64;
             self.stage_in(&hq, &mut d_q)?;
-            self.stage_in(&hk, &mut d_kptr)?;
+            self.stage_in(&hk, &mut d_key)?;
             if unsafe { (self.syms.cu_mem_alloc)(&mut d_s, scores.len() * 4) } != CUDA_SUCCESS {
+                unsafe {
+                    (self.syms.cu_mem_free)(d_q);
+                    (self.syms.cu_mem_free)(d_key);
+                }
                 return Err(TptpError::device_error("cuMemAlloc(scores) failed"));
             }
+            // Row-major S[i, j] = Σ_c Q[i, c] K[j, c], written as the column-major (seq × seq)
+            // product K · Qᵀ: op(A) = Kᵀ with A = K, op(B) = Q.
             let status = unsafe {
                 (self.syms.cublas_sgemm)(
                     self.handle,
-                    CUBLAS_OP_N,
                     CUBLAS_OP_T,
+                    CUBLAS_OP_N,
                     seq_len as i32,
                     seq_len as i32,
                     d_k as i32,
                     &scale,
-                    hq.as_ptr(),
+                    d_key as *const f32,
                     d_k as i32,
-                    hk.as_ptr(),
+                    d_q as *const f32,
                     d_k as i32,
                     &0.0f32,
-                    scores.as_mut_ptr(),
+                    d_s as *mut f32,
                     seq_len as i32,
                 )
             };
+            unsafe {
+                (self.syms.cu_mem_free)(d_q);
+                (self.syms.cu_mem_free)(d_key);
+            }
             if status != CUBLAS_STATUS_SUCCESS {
-                unsafe {
-                    (self.syms.cu_mem_free)(d_q);
-                    (self.syms.cu_mem_free)(d_kptr);
-                    (self.syms.cu_mem_free)(d_s);
-                }
+                unsafe { (self.syms.cu_mem_free)(d_s) };
                 return Err(TptpError::device_error("attention QK^T GEMM failed"));
             }
             self.stage_out(d_s, &mut scores)?;
-            unsafe {
-                (self.syms.cu_mem_free)(d_q);
-                (self.syms.cu_mem_free)(d_kptr);
-                (self.syms.cu_mem_free)(d_s);
-            }
+            unsafe { (self.syms.cu_mem_free)(d_s) };
 
-            // softmax over the last axis (host).
+            // Softmax over the last axis, on the host.
             for row in 0..seq_len {
                 let start = row * seq_len;
                 let slice = &mut scores[start..start + seq_len];
@@ -563,50 +565,50 @@ impl VendorLibrary for CudaBackend {
                 }
             }
 
-            // out = attn @ V  (GEMM on GPU).
-            let mut attn = scores;
-            let mut hv2 = hv;
-            let mut out = vec![0f32; seq_len * d_k];
-            let mut d_a = 0u64;
+            // Row-major O[i, c] = Σ_j P[i, j] V[j, c], written as the column-major (d_v × seq)
+            // product V^T · Pᵀ: A = V with ld d_v, B = P with ld seq.
             let mut d_v = 0u64;
+            let mut d_p = 0u64;
             let mut d_o = 0u64;
-            self.stage_in(&attn, &mut d_a)?;
-            self.stage_in(&hv2, &mut d_v)?;
+            self.stage_in(&hv, &mut d_v)?;
+            self.stage_in(&scores, &mut d_p)?;
             if unsafe { (self.syms.cu_mem_alloc)(&mut d_o, out.len() * 4) } != CUDA_SUCCESS {
+                unsafe {
+                    (self.syms.cu_mem_free)(d_v);
+                    (self.syms.cu_mem_free)(d_p);
+                }
                 return Err(TptpError::device_error("cuMemAlloc(out) failed"));
             }
+            let one = 1.0f32;
+            let zero = 0.0f32;
             let status = unsafe {
                 (self.syms.cublas_sgemm)(
                     self.handle,
                     CUBLAS_OP_N,
                     CUBLAS_OP_N,
-                    d_k as i32,
+                    dv_cols as i32,
                     seq_len as i32,
                     seq_len as i32,
-                    &1.0f32,
-                    hv2.as_ptr(),
-                    d_k as i32,
-                    attn.as_ptr(),
+                    &one,
+                    d_v as *const f32,
+                    dv_cols as i32,
+                    d_p as *const f32,
                     seq_len as i32,
-                    &0.0f32,
-                    out.as_mut_ptr(),
-                    d_k as i32,
+                    &zero,
+                    d_o as *mut f32,
+                    dv_cols as i32,
                 )
             };
+            unsafe {
+                (self.syms.cu_mem_free)(d_v);
+                (self.syms.cu_mem_free)(d_p);
+            }
             if status != CUBLAS_STATUS_SUCCESS {
-                unsafe {
-                    (self.syms.cu_mem_free)(d_a);
-                    (self.syms.cu_mem_free)(d_v);
-                    (self.syms.cu_mem_free)(d_o);
-                }
+                unsafe { (self.syms.cu_mem_free)(d_o) };
                 return Err(TptpError::device_error("attention AV GEMM failed"));
             }
             self.stage_out(d_o, &mut out)?;
-            unsafe {
-                (self.syms.cu_mem_free)(d_a);
-                (self.syms.cu_mem_free)(d_v);
-                (self.syms.cu_mem_free)(d_o);
-            }
+            unsafe { (self.syms.cu_mem_free)(d_o) };
 
             output.copy_from_host(&out)?;
             Ok(())
@@ -723,20 +725,22 @@ impl VendorLibrary for CudaBackend {
                 return Err(TptpError::device_error("cuMemAlloc(conv out) failed"));
             }
             let status = unsafe {
+                // Row-major O[k, p] = Σ_q F[k, q] · cols[p, q]: the column-major product
+                // colsᵀ · Fᵀ, so cols is transposed, with both operands' leading dimension col_cols.
                 (self.syms.cublas_sgemm)(
                     self.handle,
-                    CUBLAS_OP_N,
+                    CUBLAS_OP_T,
                     CUBLAS_OP_N,
                     out_pixels as i32,
                     k as i32,
                     col_cols as i32,
                     &1.0f32,
-                    cols.as_ptr(),
-                    out_pixels as i32,
-                    fmat.as_ptr(),
+                    d_cols as *const f32,
+                    col_cols as i32,
+                    d_f as *const f32,
                     col_cols as i32,
                     &0.0f32,
-                    out_flat.as_mut_ptr(),
+                    d_o as *mut f32,
                     out_pixels as i32,
                 )
             };
@@ -895,20 +899,21 @@ impl VendorLibrary for CudaBackend {
                 return Err(TptpError::device_error("cuMemAlloc(conv3d out) failed"));
             }
             let status = unsafe {
+                // Same layout as conv2d: O[k, p] = Σ_q F[k, q] · cols[p, q], as colsᵀ · Fᵀ.
                 (self.syms.cublas_sgemm)(
                     self.handle,
-                    CUBLAS_OP_N,
+                    CUBLAS_OP_T,
                     CUBLAS_OP_N,
                     out_voxels as i32,
                     k as i32,
                     col_cols as i32,
                     &1.0f32,
-                    cols.as_ptr(),
-                    out_voxels as i32,
-                    fmat.as_ptr(),
+                    d_cols as *const f32,
+                    col_cols as i32,
+                    d_f as *const f32,
                     col_cols as i32,
                     &0.0f32,
-                    out_flat.as_mut_ptr(),
+                    d_o as *mut f32,
                     out_voxels as i32,
                 )
             };
