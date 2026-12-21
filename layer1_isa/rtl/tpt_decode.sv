@@ -23,7 +23,9 @@ module tpt_decode (
   logic [4:0]  rd_field;
   logic [4:0]  rs1_field;
   logic [4:0]  rs2_field;
-  logic [4:0]  func_field;
+  logic [4:0]  func_field;     // R-type function field (bits 11:7)
+  logic [4:0]  func_i_field;   // I-, M- and J-type function field (bits 4:0)
+  logic [4:0]  br_func_field;  // B-type function field (bits 16:12)
   logic [4:0]  subop_field;
   logic [11:0] imm_field;
   logic [21:0] jump_field;
@@ -34,7 +36,13 @@ module tpt_decode (
   assign rd_field     = instr_i[RD_MSB:RD_LSB];
   assign rs1_field    = instr_i[RS1_MSB:RS1_LSB];
   assign rs2_field    = instr_i[RS2_MSB:RS2_LSB];
+  // Function field position depends on the format (see layer1_isa/spec/tpt_isa_spec.md, section 2):
+  //   R-type: bits 11:7.  I-type, M-type, J-type: bits 4:0.  B-type: bits 16:12.
+  // Bits 6:0 of an R-type word are reserved and zero, which is what lets
+  // the I-type ALU form be told apart from the R-type form (see OP_ALU_INT).
   assign func_field   = instr_i[FUNC_MSB:FUNC_LSB];
+  assign func_i_field = instr_i[4:0];
+  assign br_func_field = instr_i[16:12];
   assign subop_field  = instr_i[VSUBOP_MSB:VSUBOP_LSB];
   assign imm_field    = instr_i[IMM_I_MSB:IMM_I_LSB];
   assign jump_field   = instr_i[JMP_TGT_MSB:JMP_TGT_LSB];
@@ -58,17 +66,20 @@ module tpt_decode (
     unique case (opcode_t'(opcode_field))
 
       OP_ALU_INT: begin
-        decoded_o.valid     = 1'b1;
-        decoded_o.is_r_type = 1'b1;
-        decoded_o.is_alu    = 1'b1;
-        decoded_o.rd        = rd_field;
-        decoded_o.rs1       = rs1_field;
-        decoded_o.rs2       = rs2_field;
-        decoded_o.func      = func_field;
-        if ((func_field == FUNC_ADDI) || (func_field == FUNC_SUBI)) begin
-          decoded_o.is_r_type = 1'b0;
+        decoded_o.valid  = 1'b1;
+        decoded_o.is_alu = 1'b1;
+        decoded_o.rd     = rd_field;
+        decoded_o.rs1    = rs1_field;
+        if ((func_i_field == FUNC_ADDI) || (func_i_field == FUNC_SUBI)) begin
+          // I-type: immediate form, function in bits 4:0, imm in bits 16:5
           decoded_o.is_i_type = 1'b1;
+          decoded_o.func      = func_i_field;
           decoded_o.imm       = imm_field;
+        end else begin
+          // R-type: register form, function in bits 11:7
+          decoded_o.is_r_type = 1'b1;
+          decoded_o.rs2       = rs2_field;
+          decoded_o.func      = func_field;
         end
       end
 
@@ -99,7 +110,7 @@ module tpt_decode (
         decoded_o.is_load   = 1'b1;
         decoded_o.rd        = rd_field;
         decoded_o.rs1       = rs1_field;
-        decoded_o.func      = func_field;
+        decoded_o.func      = func_i_field;
         decoded_o.imm       = imm_field;
       end
 
@@ -113,7 +124,7 @@ module tpt_decode (
         decoded_o.rd        = 5'd0;
         decoded_o.rs1       = rs1_field;
         decoded_o.rs2       = rd_field;
-        decoded_o.func      = func_field;
+        decoded_o.func      = func_i_field;
         decoded_o.imm       = imm_field;
       end
 
@@ -124,28 +135,30 @@ module tpt_decode (
         decoded_o.rd        = rd_field;
         decoded_o.rs1       = rs1_field;
         decoded_o.rs2       = rs2_field;
-        decoded_o.func      = func_field;
+        decoded_o.func      = func_i_field;
         decoded_o.imm       = imm_field;
       end
 
       OP_CTRL_BR: begin
+        // B-type: rs1 bits 26:22 (decoder's rd field), rs2 bits 21:17
+        // (decoder's rs1 field), function bits 16:12, offset bits 11:0.
         decoded_o.valid     = 1'b1;
         decoded_o.is_b_type = 1'b1;
         decoded_o.is_branch = 1'b1;
-        decoded_o.rs1       = rs1_field;
-        decoded_o.rs2       = rs2_field;
-        decoded_o.func      = func_field;
-        decoded_o.imm       = imm_field;
+        decoded_o.rs1       = rd_field;
+        decoded_o.rs2       = rs1_field;
+        decoded_o.func      = br_func_field;
+        decoded_o.imm       = instr_i[11:0];
       end
 
       OP_CTRL_J: begin
+        // J-type has no register operands in the spec: function in bits 4:0,
+        // target in bits 26:5.
         decoded_o.valid      = 1'b1;
         decoded_o.is_j_type  = 1'b1;
         decoded_o.is_jump    = 1'b1;
-        decoded_o.rd         = rd_field;
-        decoded_o.rs1        = rs1_field;
         decoded_o.jump_target = jump_field;
-        decoded_o.func       = func_field;
+        decoded_o.func       = func_i_field;
       end
 
       OP_CTRL_SYNC: begin
