@@ -54,6 +54,9 @@ SILICON_TB = $(SIM_DIR)/tpt_silicon_tb.sv
 VVP_OUT = tpt_sim.vvp
 VCD_OUT = tpt_sim.vcd
 SILICON_VVP = tpt_silicon_sim.vvp
+FP32_TB = $(SIM_DIR)/tpt_fp32_tb.sv
+FP32_VVP = tpt_fp32_sim.vvp
+FP32_LOG = tpt_fp32_sim.log
 
 all: sim
 
@@ -79,9 +82,16 @@ silicon:
 	$(IVL) -g2012 -DSIMULATION -o $(SILICON_VVP) $(RTL_SRC) $(SILICON_TB)
 	$(VVP) $(SILICON_VVP)
 
+# Unit test for the binary32 helpers in tpt_pkg. Fails if the run does not
+# print "0 failed": iverilog 12's vvp exits 0 even after $fatal.
+fp32-test:
+	$(IVL) -g2012 -o $(FP32_VVP) $(RTL_DIR)/tpt_pkg.sv $(FP32_TB)
+	$(VVP) $(FP32_VVP) | tee $(FP32_LOG)
+	grep -q ' 0 failed' $(FP32_LOG)
+
 wave: $(VCD_OUT)
 	$(GTKWAVE) $(VCD_OUT)
 
 clean:
-	rm -f $(VVP_OUT) $(VCD_OUT) $(SILICON_VVP)
+	rm -f $(VVP_OUT) $(VCD_OUT) $(SILICON_VVP) $(FP32_VVP) $(FP32_LOG)
 	rm -rf work/

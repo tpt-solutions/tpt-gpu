@@ -166,3 +166,6 @@ jobs:
     - name: Run silicon integration simulation (make silicon)
       working-directory: layer1_isa/sim
       run: make silicon
+    - name: Run binary32 helper unit test (make fp32-test)
+      working-directory: layer1_isa/sim
+      run: make fp32-test
