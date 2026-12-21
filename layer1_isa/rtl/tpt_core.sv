@@ -49,7 +49,11 @@ module tpt_core (
   logic [31:0] lsu_data;
   logic        lsu_valid, lsu_misaligned;
   logic [4:0]  ex_rd, mem_rd, wb_rd;
-  logic        ex_wren, mem_wren, wb_wren;
+  logic        ex_wren, mem_wren, wb_wren;   // producer writes a register (ALU, FP or load)
+  logic        ex_isld, mem_isld;            // producer is a load
+  logic [31:0] ex_res, wb_res;               // ALU result / value pipeline (writeback block)
+  logic [31:0] ex_ldres;                     // load data, captured while the load is in EX
+  logic [31:0] mem_val;                      // value produced by the instruction in MEM
   logic        stall_fetch, stall_decode, flush_decode, flush_execute;
   logic        exception;
   exception_t  exc_code;
@@ -61,11 +65,29 @@ module tpt_core (
   assign imem_addr_o = pc_fetch;
   assign imem_req_o  = ~stall_fetch;
 
+  // instr_word is the decode-stage instruction. While decode is stalled it must
+  // hold. A fetch issued just before the stall still returns its word during the
+  // stall, so that word is parked in a one-entry skid register and moved into
+  // instr_word when the stall clears. At most one such word can be in flight
+  // (no requests are issued while stalled), so the skid never overflows.
+  logic [31:0] instr_skid;
+  logic        skid_valid;
+
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin
       instr_word <= '0;
+      instr_skid <= '0;
+      skid_valid <= 1'b0;
+    end else if (!stall_decode) begin
+      if (skid_valid) begin
+        instr_word <= instr_skid;
+        skid_valid <= 1'b0;
+      end else if (imem_ack_i) begin
+        instr_word <= imem_rdata_i;
+      end
     end else if (imem_ack_i) begin
-      instr_word <= imem_rdata_i;
+      instr_skid <= imem_rdata_i;
+      skid_valid <= 1'b1;
     end
   end
 
@@ -91,27 +113,32 @@ module tpt_core (
       .rdata2_o   (rf_rdata2),
       .wren0_i    (wb_wren),
       .waddr0_i   (wb_rd),
-      .wdata0_i   (alu_result),
-      .wren1_i    (lsu_valid),
-      .waddr1_i   (mem_rd),
-      .wdata1_i   (lsu_data)
+      .wdata0_i   (wb_res),
+      // Port 1 unused: all writebacks (ALU and load) go through port 0.
+      .wren1_i    (1'b0),
+      .waddr1_i   (5'd0),
+      .wdata1_i   (32'd0)
   );
 
   //==========================================================================
   // Stage D2: Forwarding mux
   //==========================================================================
   always_comb begin
+    // 01: producer in EX (alu_result; loads are stalled, see tpt_ctrl),
+    // 10: producer in MEM (mem_val), 11: producer in WB (wb_res).
     unique case (forward_a)
       2'b00:    forward_src_a = rf_rdata0;
       2'b01:    forward_src_a = alu_result;
-      2'b10:    forward_src_a = lsu_data;
+      2'b10:    forward_src_a = mem_val;
+      2'b11:    forward_src_a = wb_res;
       default:  forward_src_a = rf_rdata0;
     endcase
 
     unique case (forward_b)
       2'b00:    forward_src_b = rf_rdata1;
       2'b01:    forward_src_b = alu_result;
-      2'b10:    forward_src_b = lsu_data;
+      2'b10:    forward_src_b = mem_val;
+      2'b11:    forward_src_b = wb_res;
       default:  forward_src_b = rf_rdata1;
     endcase
   end
@@ -163,26 +190,59 @@ module tpt_core (
   //==========================================================================
   // W1: Writeback tracking
   //==========================================================================
+  // Timeline for a producer P (ALU/FP/load) decoded in cycle D.
+  // The ALU has a registered output, so its result is visible one cycle after
+  // decode; the LSU data is visible in the same cycle as the memory acknowledge
+  // (one cycle after the request).
+  //   D   : P in decode. Operands are read/forwarded; LSU request issued.
+  //   D+1 : P in EX.  alu_result = P's ALU result (ALU ops);
+  //                   lsu_data   = P's load data (loads).
+  //                   Consumers in decode this cycle stall (see tpt_ctrl) or
+  //                   forward alu_result.
+  //   D+2 : P in MEM. ex_res / ex_ldres hold P's value (captured at end of D+1);
+  //                   mem_val selects it.
+  //   D+3 : P in WB.  wb_res holds P's value; written to the regfile at the end
+  //                   of this cycle through write port 0.
+  // Stall bubbles are inserted into EX (wren = 0).
+  assign mem_val = mem_isld ? ex_ldres : ex_res;
+
   always_ff @(posedge clk_i or negedge rst_n_i) begin
     if (!rst_n_i) begin
-      ex_rd   <= '0;
-      ex_wren <= 1'b0;
+      ex_rd    <= '0;
+      ex_wren  <= 1'b0;
+      ex_isld  <= 1'b0;
       mem_rd   <= '0;
       mem_wren <= 1'b0;
+      mem_isld <= 1'b0;
       wb_rd    <= '0;
       wb_wren  <= 1'b0;
+      ex_res   <= '0;
+      ex_ldres <= '0;
+      wb_res   <= '0;
     end else begin
       if (flush_decode) begin
         ex_rd   <= '0;
         ex_wren <= 1'b0;
+        ex_isld <= 1'b0;
       end else begin
         ex_rd   <= decoded.rd;
-        ex_wren <= decoded.valid && (decoded.is_alu || decoded.is_fp || decoded.is_load);
+        // While decode is stalled, the same instruction stays in decode. Insert a
+        // bubble into EX instead of letting it become its own producer; otherwise
+        // an instruction with rd == rs1 (e.g. ADD R8,R8,R3) stalls forever.
+        ex_wren <= decoded.valid && !stall_decode
+                   && (decoded.is_alu || decoded.is_fp || decoded.is_load);
+        ex_isld <= decoded.valid && !stall_decode && decoded.is_load;
       end
+      ex_res   <= alu_result;   // value of the instruction in EX (ALU op)
+      ex_ldres <= lsu_data;     // value of the instruction in EX (load)
+
       mem_rd   <= ex_rd;
       mem_wren <= ex_wren;
+      mem_isld <= ex_isld;
+
       wb_rd    <= mem_rd;
-      wb_wren  <= mem_wren && decoded.is_alu;
+      wb_wren  <= mem_wren;
+      wb_res   <= mem_val;
     end
   end
 
