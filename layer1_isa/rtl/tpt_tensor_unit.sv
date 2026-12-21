@@ -118,10 +118,14 @@ module tpt_tensor_unit (
   end
 
 `ifdef SIMULATION
-  // Assertion: MMA unit should not receive overlapping operations
-  assert property (@(posedge clk_i) disable iff (!rst_n_i)
-    $onehot0({mma_16x16x16, mma_32x32x8, mma_8x8x32})
-  ) else $warning("TPT_TENSOR: Multiple MMA operations selected simultaneously");
+  // Check: MMA unit should not receive overlapping operations.
+  // Written as a plain clocked check (not a concurrent assert property) so
+  // Icarus Verilog 12 can elaborate it. x & (x-1) == 0 <=> at most one bit set.
+  wire [2:0] mma_sel_chk = {mma_16x16x16, mma_32x32x8, mma_8x8x32};
+  always @(posedge clk_i) begin
+    if (rst_n_i && ((mma_sel_chk & (mma_sel_chk - 3'd1)) != 3'd0))
+      $display("WARNING TPT_TENSOR: Multiple MMA operations selected simultaneously");
+  end
 `endif
 
 endmodule : tpt_tensor_unit
