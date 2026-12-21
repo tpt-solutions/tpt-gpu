@@ -130,6 +130,19 @@ pub fn download(registry: &mut ModelRegistry, params: HfDownload) -> Result<Path
     Ok(dest)
 }
 
+/// Agent that verifies TLS with `tpt-crypto-rustls` (pure Rust, no aws-lc-rs).
+///
+/// WARNING: `tpt-crypto-rustls` is NOT AUDITED; see its README.
+fn https_agent() -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(tpt_crypto_rustls::provider()))
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .build()
+        .new_agent()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,17 +177,4 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
-
-/// Agent that verifies TLS with `tpt-crypto-rustls` (pure Rust, no aws-lc-rs).
-///
-/// WARNING: `tpt-crypto-rustls` is NOT AUDITED; see its README.
-fn https_agent() -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder()
-        .unversioned_rustls_crypto_provider(std::sync::Arc::new(tpt_crypto_rustls::provider()))
-        .build();
-    ureq::Agent::config_builder()
-        .tls_config(tls)
-        .build()
-        .new_agent()
 }
