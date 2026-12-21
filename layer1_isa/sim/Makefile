@@ -14,7 +14,12 @@
 
 IVL = iverilog
 VVP = vvp
+VERILATOR = verilator
 PY  = python3
+
+# Verilator build dir. Must not contain spaces (GNU make refuses them), so it
+# lives outside the repo by default. Override with: make sim VL_OBJ=/some/path
+VL_OBJ = $(HOME)/.cache/tpt-gpu-verilator
 GTKWAVE = gtkwave
 
 RTL_DIR = ../rtl
@@ -55,7 +60,16 @@ all: sim
 asm:
 	$(PY) tpt_assemble.py $(PROG_DIR)/simple_add.asm
 
+# Default simulator: Verilator (compiled to a native binary).
+# SHORTREAL warnings are expected: the ALU/tensor unit use $bitstoshortreal.
 sim: asm
+	$(VERILATOR) --binary --timing -sv -Wno-fatal -Wno-lint -Wno-style \
+		-Wno-SHORTREAL -Wno-UNOPTFLAT --top-module tpt_tb \
+		--Mdir $(VL_OBJ) -o tpt_sim_vl $(RTL_SRC) $(TB_SRC)
+	$(VL_OBJ)/tpt_sim_vl
+
+# Icarus Verilog alternative (12.x lacks $bitstoshortreal/$shortrealtobits).
+sim-iverilog: asm
 	$(IVL) -g2012 -o $(VVP_OUT) $(RTL_SRC) $(TB_SRC)
 	$(VVP) $(VVP_OUT)
 

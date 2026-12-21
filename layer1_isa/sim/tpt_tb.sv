@@ -143,14 +143,16 @@ module tpt_tb;
     // Verify results
     if (data_mem[4] == 32'd120 && data_mem[5] == 32'd100) begin
       $display("PASS: All tests completed successfully.");
+      $display("========================================");
+      $finish;
     end else begin
       $display("FAIL: Test results mismatch.");
       $display("  Expected data_mem[4] = 120, got %0d", data_mem[4]);
       $display("  Expected data_mem[5] = 100, got %0d", data_mem[5]);
+      $display("========================================");
+      // $fatal exits with a nonzero status, so make/CI report the failure.
+      $fatal(1, "tpt_tb: test results mismatch");
     end
-
-    $display("========================================");
-    $finish;
   end
 
   // Cycle counter
@@ -161,8 +163,7 @@ module tpt_tb;
   // Watchdog timer
   initial begin
     #10000;
-    $display("ERROR: Simulation timeout reached.");
-    $finish;
+    $fatal(1, "tpt_tb: simulation timeout reached");
   end
 
 endmodule : tpt_tb
