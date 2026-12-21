@@ -284,4 +284,117 @@ package tpt_pkg;
     logic [4:0]  pred_reg;          // Predicate register index
   } decoded_instr_t;
 
+  //--------------------------------------------------------------------------
+  // IEEE-754 binary32 helpers
+  //--------------------------------------------------------------------------
+  // Icarus Verilog does not implement $bitstoshortreal / $shortrealtobits, so
+  // binary32 arithmetic is done in double precision and rounded back to
+  // binary32 (round-to-nearest-even). A double has 53 significand bits, which
+  // is at least 2*24+2, so this double rounding gives the same result as a
+  // single-precision +, -, *, / or sqrt.
+
+  // binary32 bit pattern -> real (exact).
+  function automatic real fp32_to_real(input logic [31:0] b);
+    logic        s;
+    logic [7:0]  e;
+    logic [22:0] f;
+    logic [10:0] de;
+    real         v;
+    s = b[31];
+    e = b[30:23];
+    f = b[22:0];
+    if (e == 8'hFF) begin
+      // Inf / NaN: keep the payload in the double.
+      return $bitstoreal({s, 11'h7FF, f, 29'd0});
+    end else if (e == 8'h00) begin
+      // Zero / subnormal: f * 2^-149 (exact in double).
+      v = f;
+      v = v * $bitstoreal(64'h36A0_0000_0000_0000);  // 2^-149
+      return s ? -v : v;
+    end else begin
+      // Normal: rebias exponent 127 -> 1023.
+      de = {3'b000, e} + 11'd896;
+      return $bitstoreal({s, de, f, 29'd0});
+    end
+  endfunction
+
+  // real -> binary32 bit pattern, round-to-nearest-even.
+  function automatic logic [31:0] real_to_fp32(input real r);
+    logic [63:0] db;
+    logic        s;
+    logic [10:0] de;
+    logic [51:0] dm;
+    logic [52:0] sig;          // significand with hidden bit
+    logic [63:0] sig64;
+    logic [24:0] m24;
+    logic [23:0] m;
+    logic [22:0] frac;
+    logic [63:0] sig64s;
+    logic        guard, sticky;
+    integer      e;            // unbiased exponent
+    integer      fe;           // binary32 biased exponent
+    integer      sh;
+
+    db = $realtobits(r);
+    s  = db[63];
+    de = db[62:52];
+    dm = db[51:0];
+
+    if (de == 11'h7FF) begin
+      if (dm != 52'd0) return {1'b0, 8'hFF, 1'b1, 22'd0};  // quiet NaN
+      return {s, 8'hFF, 23'd0};                             // infinity
+    end
+    if (de == 11'd0) return {s, 31'd0};  // zero; double subnormals flush to zero
+
+    sig = {1'b1, dm};
+    e   = de;
+    e   = e - 1023;
+    fe  = e + 127;
+
+    if (fe >= 255) return {s, 8'hFF, 23'd0};  // overflow -> infinity
+
+    if (fe >= 1) begin
+      // Normal: keep 24 significant bits.
+      m24    = {1'b0, sig[52:29]};
+      guard  = sig[28];
+      sticky = |sig[27:0];
+      if (guard && (sticky || m24[0])) m24 = m24 + 25'd1;
+      if (m24[24]) begin          // rounding carried into a new bit
+        m24 = m24 >> 1;
+        fe  = fe + 1;
+        if (fe >= 255) return {s, 8'hFF, 23'd0};
+      end
+      frac = m24[22:0];
+      return {s, fe[7:0], frac};
+    end else begin
+      // Subnormal result: value = m * 2^-149, so m = sig >> (-e - 97).
+      sh = -e - 97;
+      if (sh > 54) return {s, 31'd0};  // far below half of the smallest subnormal
+      sig64  = {11'd0, sig};
+      sig64s = sig64 >> sh;
+      m      = sig64s[23:0];
+      guard  = sig64[sh-1];
+      sticky = (sig64 & ((64'd1 << (sh - 1)) - 64'd1)) != 64'd0;
+      if (guard && (sticky || m[0])) m = m + 24'd1;
+      // m == 2^23 is the smallest normal; OR-ing it in sets the exponent field.
+      return {s, 31'd0} | {8'd0, m};
+    end
+  endfunction
+
+  function automatic logic [31:0] fp32_add(input logic [31:0] a, b);
+    return real_to_fp32(fp32_to_real(a) + fp32_to_real(b));
+  endfunction
+
+  function automatic logic [31:0] fp32_sub(input logic [31:0] a, b);
+    return real_to_fp32(fp32_to_real(a) - fp32_to_real(b));
+  endfunction
+
+  function automatic logic [31:0] fp32_mul(input logic [31:0] a, b);
+    return real_to_fp32(fp32_to_real(a) * fp32_to_real(b));
+  endfunction
+
+  function automatic logic [31:0] fp32_div(input logic [31:0] a, b);
+    return real_to_fp32(fp32_to_real(a) / fp32_to_real(b));
+  endfunction
+
 endpackage : tpt_pkg

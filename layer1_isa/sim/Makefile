@@ -61,7 +61,8 @@ asm:
 	$(PY) tpt_assemble.py $(PROG_DIR)/simple_add.asm
 
 # Default simulator: Verilator (compiled to a native binary).
-# SHORTREAL warnings are expected: the ALU/tensor unit use $bitstoshortreal.
+# FP32 math goes through tpt_pkg helpers (no SystemVerilog shortreal), so
+# the -Wno-SHORTREAL flag below is no longer needed but harmless.
 sim: asm
 	mkdir -p $(VL_OBJ)
 	$(VERILATOR) --binary --timing -sv -Wno-fatal -Wno-lint -Wno-style \
@@ -69,7 +70,7 @@ sim: asm
 		--Mdir $(VL_OBJ) -o tpt_sim_vl $(RTL_SRC) $(TB_SRC)
 	$(VL_OBJ)/tpt_sim_vl
 
-# Icarus Verilog alternative (12.x lacks $bitstoshortreal/$shortrealtobits).
+# Icarus Verilog alternative (also used by `make silicon`).
 sim-iverilog: asm
 	$(IVL) -g2012 -o $(VVP_OUT) $(RTL_SRC) $(TB_SRC)
 	$(VVP) $(VVP_OUT)

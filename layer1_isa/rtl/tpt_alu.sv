@@ -58,15 +58,15 @@ module tpt_alu (
       if (is_fp_i) begin
         // ---- Floating-Point Operations ----
         unique case (alu_fp_func_t'(func_i))
-          FUNC_FADD:   alu_result = $shortrealtobits($bitstoshortreal(src_a) + $bitstoshortreal(src_b));
-          FUNC_FSUB:   alu_result = $shortrealtobits($bitstoshortreal(src_a) - $bitstoshortreal(src_b));
-          FUNC_FMUL:   alu_result = $shortrealtobits($bitstoshortreal(src_a) * $bitstoshortreal(src_b));
-          FUNC_FDIV:   alu_result = $shortrealtobits($bitstoshortreal(src_a) / $bitstoshortreal(src_b));
-          FUNC_FMA:    alu_result = $shortrealtobits($bitstoshortreal(src_a) * $bitstoshortreal(src_b)
-                                                     + $bitstoshortreal(src_a));  // rd = rs1*rs2 + rs1
-          FUNC_F2I:    alu_result = $rtoi($bitstoshortreal(src_a));
-          FUNC_I2F:    alu_result = $shortrealtobits($itor($signed(src_a)));
-          FUNC_FSQRT:  alu_result = $shortrealtobits($sqrt($bitstoshortreal(src_a)));
+          FUNC_FADD:   alu_result = fp32_add(src_a, src_b);
+          FUNC_FSUB:   alu_result = fp32_sub(src_a, src_b);
+          FUNC_FMUL:   alu_result = fp32_mul(src_a, src_b);
+          FUNC_FDIV:   alu_result = fp32_div(src_a, src_b);
+          // rd = rs1*rs2 + rs1, rounded after the multiply and again after the add
+          FUNC_FMA:    alu_result = fp32_add(fp32_mul(src_a, src_b), src_a);
+          FUNC_F2I:    alu_result = $rtoi(fp32_to_real(src_a));
+          FUNC_I2F:    alu_result = real_to_fp32($itor($signed(src_a)));
+          FUNC_FSQRT:  alu_result = real_to_fp32($sqrt(fp32_to_real(src_a)));
           default:     alu_result = src_a;
         endcase
       end else begin

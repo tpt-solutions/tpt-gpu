@@ -62,20 +62,14 @@ module tpt_tensor_unit (
   // FP16 multiply-accumulate
   //--------------------------------------------------------------------------
   function automatic logic [15:0] fp16_mul(input logic [15:0] a, b);
-    shortreal af, bf;
     logic [31:0] prod_bits;
-    af = $bitstoshortreal({a, 16'h0});
-    bf = $bitstoshortreal({b, 16'h0});
-    prod_bits = $shortrealtobits(af * bf);
+    prod_bits = fp32_mul({a, 16'h0}, {b, 16'h0});
     return prod_bits[31:16];
   endfunction
 
   function automatic logic [15:0] fp16_add(input logic [15:0] a, b);
-    shortreal af, bf;
     logic [31:0] sum_bits;
-    af = $bitstoshortreal({a, 16'h0});
-    bf = $bitstoshortreal({b, 16'h0});
-    sum_bits = $shortrealtobits(af + bf);
+    sum_bits = fp32_add({a, 16'h0}, {b, 16'h0});
     return sum_bits[31:16];
   endfunction
 
