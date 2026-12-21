@@ -63,6 +63,7 @@ asm:
 # Default simulator: Verilator (compiled to a native binary).
 # SHORTREAL warnings are expected: the ALU/tensor unit use $bitstoshortreal.
 sim: asm
+	mkdir -p $(VL_OBJ)
 	$(VERILATOR) --binary --timing -sv -Wno-fatal -Wno-lint -Wno-style \
 		-Wno-SHORTREAL -Wno-UNOPTFLAT --top-module tpt_tb \
 		--Mdir $(VL_OBJ) -o tpt_sim_vl $(RTL_SRC) $(TB_SRC)
